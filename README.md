@@ -113,3 +113,13 @@ This project is licensed under the MIT License - free to use and modify!
 
 
 
+
+## Packaging a Fusion add-in release
+
+From the repository root, check out the release commit and run this command with Git (Bash or Git Bash). It packages the tracked runtime files under the folder name Fusion expects.
+
+```sh
+git archive --format=zip --prefix=SmartWoodBOM/ --output=SmartWoodBOM-universal.zip HEAD -- SmartWoodBOM.manifest SmartWoodBOM.py LICENSE
+```
+
+Upload `SmartWoodBOM-universal.zip` as an asset of a stable GitHub Release. Use a numeric tag such as `v1.0` matching the version in `SmartWoodBOM.manifest`.
