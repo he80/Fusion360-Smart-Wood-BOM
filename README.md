@@ -8,6 +8,10 @@ A unified, CAD-agnostic **Beam Cut-List, Weight/CoG & Cost Estimator, Flat Horiz
 
 Supports **Autodesk Fusion 360** (Python Add-In) and **SolidCraft** (CLI / STEP B-Rep / MCP bridge) through a single shared Python Core Engine with **zero external Python dependencies**.
 
+<p align="center">
+  <img src="assets/demo.gif" alt="Smart Beam BOM v2.0 Animated Demo" width="100%" />
+</p>
+
 ---
 
 ## Architecture: Decoupled Core + Dual CAD Adapters
