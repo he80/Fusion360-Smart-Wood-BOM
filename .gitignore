@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+*$py.class
+smart_wood_bom_settings.json
+.DS_Store
+Thumbs.db
+*.tmp

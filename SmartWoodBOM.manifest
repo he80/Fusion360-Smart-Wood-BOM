@@ -1,12 +1,12 @@
 {
 	"autodeskProduct":	"Fusion360",
 	"type":	"addin",
-	"id":	"my_smart_wood_bom_v1",
-	"author":	"Your Name",
+	"id":	"my_smart_wood_bom_v2",
+	"author":	"Smart Beam BOM Contributors",
 	"description":	{
-		"":	"Calculates Wood Cut List and Cost"
+		"":	"Beam Cut-List, Weight/CoG & Cost Estimator, Flat Horizontal Layout Generator, 1D Nesting, and Shop-Drawing Packet Suite"
 	},
-	"version":	"1.0",
+	"version":	"2.0.0",
 	"runOnStartup":	true,
 	"supportedOS":	"windows|mac",
 	"editEnabled":	true

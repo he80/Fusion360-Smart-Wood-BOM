@@ -1,115 +1,95 @@
 ![GitHub all releases](https://img.shields.io/github/downloads/he80/Fusion360-Smart-Wood-BOM/total?style=for-the-badge&label=Downloads&color=success)
-
 ![GitHub repo size](https://img.shields.io/github/repo-size/he80/Fusion360-Smart-Wood-BOM?style=for-the-badge&color=blue)
-
 ![GitHub views](https://komarev.com/ghpvc/?username=he80-Fusion360-Smart-Wood-BOM&label=Views&color=orange&style=for-the-badge)
 
-\# Fusion 360 Smart Wood BOM \& Cost Estimator
-
-
-
-A powerful Add-in for Autodesk Fusion 360 that generates intelligent Cut Lists, Bill of Materials (BOM), and optimized Shopping Lists for woodworking and metalworking projects.
-
-
-
-
-<img width="1068" height="501" alt="bom" src="https://github.com/user-attachments/assets/4adb741e-176f-4081-8877-12b9177a74c4" />
-
-
-\## 🚀 Features
-
-
-
-\* \*\*Smart Grouping:\*\* Automatically groups identical parts even if Fusion names them `Leg (1)`, `Leg (2)`, etc.
-
-\* \*\*Geometry Intelligence:\*\* Uses "Longest Edge" detection to find the true dimensions of a part, even if it has notches, dados, or 45-degree miter cuts.
-
-\* \*\*Angle Detection:\*\* Automatically detects cut angles (e.g., 45°, 30°) and adds them to the report.
-
-\* \*\*Stock Optimization:\*\*
-
-&nbsp;   \* Calculates exactly how many raw boards you need to buy.
-
-&nbsp;   \* Optimizes for 6.0m stock but automatically "downsizes" to smaller standard lengths (3.0m, 2.4m, etc.) if a full board isn't needed.
-
-\* \*\*Cost Estimation:\*\*
-
-&nbsp;   \* \*\*Net Cost:\*\* Value of the wood inside the finished project.
-
-&nbsp;   \* \*\*Gross Cost:\*\* Total purchase price at the lumber yard (including waste).
-
-&nbsp;   \* Includes an editable "Unit Price" field in the CSV for quick recalculations.
-
-
-
-\## 📦 Installation
-
-
-
-1\.  Download this repository as a ZIP file.
-
-2\.  Unzip the folder and rename it to `SmartWoodBOM`.
-
-3\.  Move the folder to your Fusion 360 Add-ins directory:
-
-&nbsp;   \* \*\*Windows:\*\* `%appdata%\\Autodesk\\Autodesk Fusion 360\\API\\AddIns\\`
-
-&nbsp;   \* \*\*Mac:\*\* `~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/`
-
-4\.  Open Fusion 360.
-
-5\.  Go to \*\*Utilities > Scripts and Add-Ins\*\*.
-
-6\.  Select \*\*SmartWoodBOM\*\* in the "Add-Ins" tab and click \*\*Run\*\*.
-
-7\.  Check "Run on Startup" to keep the button available.
-
-
-
-\## 🛠 Usage
-
-
-
-1\.  Open your woodworking/metal design in Fusion 360.
-
-2\.  Go to the \*\*Utilities\*\* tab.
-
-3\.  Click the new \*\*"Export Wood BOM"\*\* button.
-
-<img width="651" height="221" alt="1" src="https://github.com/user-attachments/assets/baeaab7e-5923-4209-8de1-841622eb5262" />
-
-4\.  A CSV file (Excel) will be saved to your Desktop containing:
-
-&nbsp;   \* \*\*Cut List:\*\* Exact dimensions for the saw.
-
-&nbsp;   \* \*\*Shopping List:\*\* What to buy from the store.
-
-
-
-\## ⚙️ Customization
-
-
-
-You can edit the top of the `SmartWoodBOM.py` file to change:
-
-\* `PRICE_PER_M3_NIS`: Your local wood price.
-
-\* `SAW_KERF`: The thickness of your saw blade (default 4mm).
-
-\* `STOCK_MARKET_SIZES`: The standard board lengths available in your country.
-
-
-
-\## 📄 License
-
-
-
-This project is licensed under the MIT License - free to use and modify!
-
-
-
-
-
-
-
-
+# Smart Beam BOM, Weight/CoG Estimator & Shop-Drawing Generator (v2.0)
+
+A unified, CAD-agnostic **Beam Cut-List, Weight/CoG & Cost Estimator, Flat Horizontal Layout Generator, 1D Stock Nesting Optimizer, and Shop-Drawing Packet Suite** for outdoor furniture and structural fabrication (**wood, steel, and aluminum**).
+
+Supports **Autodesk Fusion 360** (Python Add-In) and **SolidCraft** (CLI / STEP B-Rep / MCP bridge) through a single shared Python Core Engine with **zero external Python dependencies**.
+
+---
+
+## Architecture: Decoupled Core + Dual CAD Adapters
+
+```
+Fusion360-Smart-Wood-BOM-main/
+├── SmartWoodBOM.manifest          # Autodesk Fusion 360 Add-In manifest (v2.0)
+├── SmartWoodBOM.py                # Fusion 360 Add-In entry point & tabbed Command Dialog UI
+├── cli.py                         # Standalone CLI for SolidCraft (.sc / script.json / .step)
+├── beam_bom/                      # Shared CAD-Agnostic Core Engine (pure Python stdlib)
+│   ├── config.py                  # Material catalog (densities, pricing modes, stock lengths), persistence
+│   ├── schema.py                  # Unified dataclasses & deterministic JSON snapshot schema
+│   ├── geometry.py                # 3D OBB alignment (L horizontal, flat wide face b on XY, thickness a on Z),
+│   │                              # beam aspect-ratio classification, Net vs. Rough length, 2D silhouettes
+│   ├── features.py                # Left/Right end angles & radii with FULL vs. PARTIAL width detection,
+│   │                              # Chirality (LH/RH) mirror detection, cutouts/notches/mortises, holes & fasteners
+│   ├── bom.py                     # Grouping (LH/RH split), true B-Rep weight & CoG, coating area, pricing, Saw Stop-Block sort
+│   ├── nesting.py                 # 1D Best-Fit Decreasing stock optimizer, auto-downsizing, offcuts & waste %
+│   ├── diff.py                    # Revision Delta Check against prior project_snapshot.json
+│   ├── pipeline.py                # End-to-end orchestrator writing timestamped deliverable folder
+│   ├── adapters/
+│   │   ├── fusion_adapter.py      # Thin Fusion B-Rep extractor (components + standalone bodies, world transforms)
+│   │   ├── fusion_layout.py       # New Fusion Design flat-layout generator (flat on wide side, L horizontal + callouts)
+│   │   └── solidcraft_adapter.py  # SolidCraft CLI eval + pure-Python ISO 10303-21 STEP B-Rep parser
+│   └── exporters/
+│       ├── csv_exporter.py        # Flat Cut List CSV + Supplier Purchase Order CSV
+│       ├── xlsx_exporter.py       # Multi-tab styled Excel (.xlsx) with live INDEX/MATCH & SUM formulas
+│       ├── svg_exporter.py        # Stacked 2D Workshop Cut-Sheet, 1D Cutting Map & Printable QR Cut Tags (SVG)
+│       ├── pdf_exporter.py        # Multi-page vector Workshop Shop Packet PDF + Clean Supplier PO PDF
+│       ├── dxf_exporter.py        # 1:1 mm CNC Profiles DXF (CUT, HOLES, SIDE_PROFILE, CENTERLINES, DIMENSIONS, ANNOTATION)
+│       └── qr_mini.py             # Pure-Python ISO/IEC 18004 QR Code encoder for cut tags
+└── tests/
+    └── test_suite.py              # Comprehensive end-to-end verification suite
+```
+
+---
+
+## Key Capabilities
+
+1. **Flat-Side Horizontal Orientation & New Fusion Drawing Layout**
+   - Every beam (whether a Component occurrence or standalone Body, at any 3D tilt or sub-assembly depth) is aligned to its local OBB frame: **longest edge ($L$) horizontal along $+X$**, **widest planar face ($b$) flat on XY**, **thickness ($a$) up along $+Z$**.
+   - Creates a **new Fusion 360 Design** stacking unique beams (with Qty labels, or all instances if toggled) flat on the XY plane, with sketch callouts right beside each beam.
+2. **End Angles & End Radii — Indicated on the Side Where They Appear + `"partial"` Detection**
+   - Detects square cuts ($90^\circ$), miters, bevels, compound angles, corner fillets, and bullnose radii separately on the **Left End** and **Right End** of each horizontal beam.
+   - Measures the feature's span across beam width $b$: any angle or radius that does **not** span the entire width of the beam is automatically flagged **`partial`** (e.g., `45° (partial)` or `R20 (partial)`) in Excel, CSV, SVG, PDF, DXF, and Fusion sketch callouts — anchored to the exact end and corner (`top` / `bottom` / `center`) where it appears.
+3. **Chirality (LH / RH) Mirror Detection**
+   - Uses rigid $SO(3)$ box-symmetry canonicalization vs. mirror reflection so asymmetric miters, partial corner radii, or offset notches are never mis-grouped or cut backward (paired automatically as `B03-LH` / `B03-RH`).
+4. **True B-Rep Weight, CoG, Coating Area & Fastener Schedule**
+   - Computes exact weight (`actual B-Rep volume × material density`) so hollow steel/aluminum tubes (RHS/SHS) and deeply notched timbers are weighed accurately.
+   - Marks longitudinal **Center of Gravity (CoG)** balance crosshairs on heavy beams ($> 25\text{ kg}$).
+   - Aggregates **Surface Finish / Coating Area ($\text{m}^2$)** per material (stain/sealer liters for wood; galvanizing/powder-coat $\text{m}^2$ for steel & aluminum).
+   - Detects through-holes, blind holes, countersinks, and counterbores to generate an estimated **Fastener/Bolt Schedule**.
+5. **1D Linear Stock Nesting, Saw Stop-Block Sort & Revision Diffing**
+   - Best-Fit Decreasing packing into material-specific standard stock lengths (e.g., 2.4 m–6.0 m lumber or 6.0 m steel/aluminum bars) with saw kerf, auto-downsizing, reusable offcuts, and waste %.
+   - **Revision Delta Check** compares against any prior `project_snapshot.json` to flag **ADDED**, **MODIFIED**, and **REMOVED** beams before cutting.
+6. **Multi-Format Export Suite** (all written into a timestamped folder)
+   - `*_Cut_List.csv` — Flat workshop BOM CSV
+   - `*_BOM_Workbook.xlsx` — 6-tab styled Excel workbook with live formulas (editable `Price & Density` tab updates all weights & costs dynamically!)
+   - `*_Workshop_Shop_Packet.pdf` — Multi-page vector PDF (Executive BOM & Coating Summary, 1D Stock Cutting Map, Stacked 2D Dimensioned Beam Drawings with side-thickness profiles, Printable Part ID / QR Cut Tags)
+   - `*_Workshop_CutSheet.svg`, `*_1D_Cutting_Map.svg`, `*_QR_Cut_Tags.svg` — Scalable vector shop sheets
+   - `*_Supplier_PO.csv` & `*_Supplier_PO.pdf` — Clean raw-stock vendor order sheets (no internal workshop drawings)
+   - `*_CNC_Profiles_1to1.dxf` — 1:1 mm layered DXF (`CUT`, `HOLES`, `SIDE_PROFILE`, `CENTERLINES`, `DIMENSIONS`, `ANNOTATION`)
+   - `*_snapshot.json` — Revision baseline snapshot
+
+---
+
+## Installation & Usage
+
+### Autodesk Fusion 360 Add-In
+1. Copy the `Fusion360-Smart-Wood-BOM-main` folder (renamed to `SmartWoodBOM`) to:
+   - **Windows:** `%appdata%\Autodesk\Autodesk Fusion 360\API\AddIns\`
+   - **macOS:** `~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/`
+2. Open Fusion 360 -> **Utilities -> Scripts and Add-Ins -> Add-Ins -> SmartWoodBOM -> Run**.
+3. Click **Smart Beam BOM & Drawings** on the **Utilities** toolbar to open the tabbed dialog.
+
+### SolidCraft / STEP Standalone CLI
+```bash
+python cli.py path/to/assembly.sc --project-name "Pergola_Rev2" --prior-snapshot prev_snapshot.json
+python cli.py path/to/frame.step --material Steel --kerf 3.0 --stop-block-sort
+```
+
+---
+
+## License
+MIT License — free to use and modify.
