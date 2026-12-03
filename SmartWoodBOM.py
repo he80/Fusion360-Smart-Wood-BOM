@@ -18,7 +18,10 @@ if _ADDIN_DIR not in sys.path:
 import adsk.core  # type: ignore
 import adsk.fusion  # type: ignore
 
-from beam_bom.adapters.fusion_adapter import extract_bodies_from_active_design
+from beam_bom.adapters.fusion_adapter import (
+    collect_target_bodies,
+    extract_bodies_from_active_design,
+)
 from beam_bom.adapters.fusion_layout import create_flat_layout_document
 from beam_bom.config import BOMConfig, default_settings_path
 from beam_bom.pipeline import run_pipeline
@@ -40,6 +43,41 @@ def _load_config() -> BOMConfig:
     return BOMConfig.load(default_settings_path())
 
 
+def _apply_selection_filters(sel_inp: Any, mode_name: str) -> None:
+    sel_inp.clearSelectionFilter()
+    if mode_name == "Assemblies / Components (Recursive)":
+        sel_inp.addSelectionFilter("Occurrences")
+        sel_inp.addSelectionFilter("RootComponents")
+    elif mode_name == "Bodies Only":
+        sel_inp.addSelectionFilter("SolidBodies")
+    else:
+        # Mixed: clicking an assembly in Browser grabs all nested components; clicking a body grabs that body
+        sel_inp.addSelectionFilter("Occurrences")
+        sel_inp.addSelectionFilter("SolidBodies")
+        sel_inp.addSelectionFilter("RootComponents")
+
+
+def _update_selection_status(inputs: Any) -> None:
+    status_box = adsk.core.TextBoxCommandInput.cast(inputs.itemById("sel_status_txt"))
+    sel_inp = adsk.core.SelectionCommandInput.cast(inputs.itemById("body_sel"))
+    inc_hid = inputs.itemById("include_hidden_chk")
+    if not status_box or not sel_inp:
+        return
+    design = adsk.fusion.Design.cast(app.activeProduct)
+    if not design:
+        return
+    include_hidden = bool(inc_hid.value) if inc_hid else False
+    selected = [sel_inp.selection(i).entity for i in range(sel_inp.selectionCount)]
+    found = collect_target_bodies(design, include_hidden=include_hidden, selected_entities=selected or None)
+    if not selected:
+        status_box.formattedText = f"<b>Scope:</b> Entire design ({len(found)} solid beam/body found)"
+    else:
+        status_box.formattedText = (
+            f"<b>Scope:</b> {len(selected)} selected item(s) &rarr; "
+            f"<b>{len(found)} solid(s)</b> included (all sub-components auto-included)"
+        )
+
+
 class _InputChangedHandler(adsk.core.InputChangedEventHandler):
     def __init__(self) -> None:
         super().__init__()
@@ -48,7 +86,15 @@ class _InputChangedHandler(adsk.core.InputChangedEventHandler):
         try:
             changed = args.input
             inputs = args.inputs
-            if changed.id == "browse_out_btn":
+            if changed.id == "sel_mode_drop":
+                sel_inp = adsk.core.SelectionCommandInput.cast(inputs.itemById("body_sel"))
+                if sel_inp and changed.selectedItem:
+                    sel_inp.clearSelection()
+                    _apply_selection_filters(sel_inp, changed.selectedItem.name)
+                _update_selection_status(inputs)
+            elif changed.id in ("body_sel", "include_hidden_chk"):
+                _update_selection_status(inputs)
+            elif changed.id == "browse_out_btn":
                 dlg = ui.createFolderDialog()
                 dlg.title = "Select Output Folder for BOM & Shop Drawings"
                 if dlg.showDialog() == adsk.core.DialogResults.DialogOK:
@@ -225,16 +271,27 @@ class _CommandCreatedHandler(adsk.core.CommandCreatedEventHandler):
             tab1 = inputs.addTabCommandInput("tab_general", "Beam Analysis").children
             tab1.addStringValueInput("project_name_str", "Project Name", default_proj or "BeamProject")
 
+            mode_drop = tab1.addDropDownCommandInput(
+                "sel_mode_drop",
+                "Selection Filter",
+                adsk.core.DropDownStyles.TextListDropDownStyle,
+            )
+            mode_drop.listItems.add("Assemblies / Components (Recursive)", True, "")
+            mode_drop.listItems.add("Assemblies & Bodies (Mixed)", False, "")
+            mode_drop.listItems.add("Bodies Only", False, "")
+
             sel_inp = tab1.addSelectionInput(
                 "body_sel",
-                "Select Beams (Optional)",
-                "Leave empty to scan ALL visible components & bodies",
+                "Select Assembly / Beams",
+                "Click an assembly (all sub-components auto-included) or leave empty for entire design",
             )
-            sel_inp.addSelectionFilter("SolidBodies")
-            sel_inp.addSelectionFilter("Occurrences")
+            _apply_selection_filters(sel_inp, "Assemblies / Components (Recursive)")
             sel_inp.setSelectionLimits(0)
 
+            tab1.addTextBoxCommandInput("sel_status_txt", "", "", 2, True)
+
             tab1.addBoolValueInput("include_hidden_chk", "Include Hidden Bodies", True, "", cfg.include_hidden_bodies)
+            _update_selection_status(inputs)
             tab1.addBoolValueInput("filter_beams_chk", "Filter Beams Only (Aspect Ratio)", True, "", cfg.filter_beams_only)
             ar_inp = tab1.addFloatSpinnerCommandInput(
                 "aspect_ratio_val", "Min Aspect Ratio (L/b & L/a)", "", 1.0, 20.0, 0.5, cfg.min_aspect_ratio_width

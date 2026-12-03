@@ -420,6 +420,73 @@ class TestSmartBeamBOM(unittest.TestCase):
             self.assertAlmostEqual(g.thickness_a_mm, 45.0, delta=0.5)
             self.assertAlmostEqual(g.unit_weight_kg, (1600 * 120 * 45 / 1e9) * 750.0, delta=0.05)
 
+    def test_fusion_recursive_assembly_selection_and_dedup(self) -> None:
+        """Selecting a parent assembly Occurrence must recursively include all nested sub-assemblies & bodies."""
+        from beam_bom.adapters.fusion_adapter import collect_target_bodies
+
+        class MockCollection(list):
+            @property
+            def count(self) -> int:
+                return len(self)
+
+            def item(self, i: int):
+                return self[i]
+
+        class MockBody:
+            def __init__(self, name: str, token: str, visible: bool = True, occ=None):
+                self.name = name
+                self.entityToken = token
+                self.isSolid = True
+                self.isVisible = visible
+                self.isLightBulbOn = visible
+                self.assemblyContext = occ
+
+        class MockOcc:
+            def __init__(self, name: str, full_path: str, bodies=None, children=None, visible: bool = True):
+                self.name = name
+                self.fullPathName = full_path
+                self.isVisible = visible
+                self.bRepBodies = MockCollection(bodies or [])
+                self.childOccurrences = MockCollection(children or [])
+                for b in self.bRepBodies:
+                    b.assemblyContext = self
+
+        class MockRoot:
+            def __init__(self, bodies, occs):
+                self.bRepBodies = MockCollection(bodies)
+                self.occurrences = MockCollection(occs)
+
+        class MockDesign:
+            def __init__(self, root):
+                self.rootComponent = root
+
+        # Two instances of same component share identical underlying entityToken, different fullPathName!
+        leg1_b = MockBody("Body1", "shared_leg_tok")
+        leg2_b = MockBody("Body1", "shared_leg_tok")
+        rail_b = MockBody("Body1", "rail_tok")
+        hidden_b = MockBody("Body1", "hid_tok", visible=False)
+
+        occ_leg1 = MockOcc("Leg:1", "Frame:1+SubLegs:1+Leg:1", bodies=[leg1_b])
+        occ_leg2 = MockOcc("Leg:2", "Frame:1+SubLegs:1+Leg:2", bodies=[leg2_b])
+        occ_sub = MockOcc("SubLegs:1", "Frame:1+SubLegs:1", children=[occ_leg1, occ_leg2])
+        occ_rail = MockOcc("Rail:1", "Frame:1+Rail:1", bodies=[rail_b])
+        occ_hid = MockOcc("HiddenPart:1", "Frame:1+HiddenPart:1", bodies=[hidden_b], visible=False)
+        occ_frame = MockOcc("Frame:1", "Frame:1", children=[occ_sub, occ_rail, occ_hid])
+
+        design = MockDesign(MockRoot([], [occ_frame]))
+
+        # Selecting ONLY top-level assembly `occ_frame` must grab all 3 visible nested beams (2 legs + 1 rail)
+        found = collect_target_bodies(design, include_hidden=False, selected_entities=[occ_frame])
+        self.assertEqual(len(found), 3)
+
+        # Selecting BOTH parent assembly AND one child must NOT double-count!
+        found_overlap = collect_target_bodies(design, include_hidden=False, selected_entities=[occ_frame, occ_leg1, leg1_b])
+        self.assertEqual(len(found_overlap), 3)
+
+        # Including hidden bodies finds all 4
+        found_all = collect_target_bodies(design, include_hidden=True, selected_entities=[occ_frame])
+        self.assertEqual(len(found_all), 4)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

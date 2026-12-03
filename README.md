@@ -76,12 +76,26 @@ Fusion360-Smart-Wood-BOM-main/
 
 ## Installation & Usage
 
-### Autodesk Fusion 360 Add-In
-1. Copy the `Fusion360-Smart-Wood-BOM-main` folder (renamed to `SmartWoodBOM`) to:
-   - **Windows:** `%appdata%\Autodesk\Autodesk Fusion 360\API\AddIns\`
-   - **macOS:** `~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/`
-2. Open Fusion 360 -> **Utilities -> Scripts and Add-Ins -> Add-Ins -> SmartWoodBOM -> Run**.
-3. Click **Smart Beam BOM & Drawings** on the **Utilities** toolbar to open the tabbed dialog.
+### Option A: 1-Line Automatic Install (Windows — Fastest!)
+Open **PowerShell** and run:
+```powershell
+irm https://raw.githubusercontent.com/he80/Fusion360-Smart-Wood-BOM/main/install.ps1 | iex
+```
+It downloads the latest release, preserves any saved settings, and installs directly into Fusion 360's Add-Ins folder.
+
+### Option B: 1-Click Installer from Release ZIP (Windows & Mac)
+1. Download `SmartWoodBOM-v2.0.1.zip` from the [Releases page](https://github.com/he80/Fusion360-Smart-Wood-BOM/releases).
+2. Unzip it and double-click:
+   - **Windows:** `Install_Windows.bat` *(to remove later, run `Uninstall_Windows.bat`)*
+   - **Mac:** `Install_Mac.command`
+3. Open (or restart) **Autodesk Fusion 360** -> **Utilities -> Scripts and Add-Ins -> Add-Ins -> SmartWoodBOM -> Run** (check **Run on Startup**).
+4. Click **Smart Beam BOM & Drawings** on the **Utilities** toolbar.
+   - **Tip:** Select any **assembly** or **sub-assembly** and all nested child components & bodies are included automatically — or leave the selection empty to process the entire visible design!
+
+### Option C: Manual Install
+Copy the unzipped `SmartWoodBOM` folder to:
+- **Windows:** `%appdata%\Autodesk\Autodesk Fusion 360\API\AddIns\SmartWoodBOM`
+- **macOS:** `~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/SmartWoodBOM`
 
 ### SolidCraft / STEP Standalone CLI
 ```bash

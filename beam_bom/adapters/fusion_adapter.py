@@ -297,6 +297,160 @@ def extract_body_from_fusion(
     )
 
 
+def _body_dedup_key(body: Any, occ: Any, fallback_id: str) -> str:
+    """Build an instance-unique deduplication key so duplicate component occurrences never collide,
+    while selecting both a parent assembly and its child component deduplicates accurately."""
+    bname = getattr(body, "name", "") or fallback_id
+    if occ is not None:
+        fpath = getattr(occ, "fullPathName", "") or getattr(occ, "name", "") or fallback_id
+        return f"OCC::{fpath}::{bname}"
+    tok = getattr(body, "entityToken", None) or f"{bname}_{id(body)}"
+    return f"ROOT::{tok}"
+
+
+def _collect_occurrence_bodies_recursive(
+    occ: Any,
+    include_hidden: bool,
+    seen_keys: set,
+    out_pairs: List[Tuple[Any, str, str, str]],
+) -> None:
+    """Recursively collect all solid BRepBodies inside an Occurrence and all its nested childOccurrences."""
+    if not occ:
+        return
+    if not include_hidden and not getattr(occ, "isVisible", True):
+        return
+
+    bodies = getattr(occ, "bRepBodies", None)
+    if bodies is not None:
+        count = bodies.count if hasattr(bodies, "count") else len(bodies)
+        multi = count > 1
+        for bi in range(count):
+            body = bodies.item(bi) if hasattr(bodies, "item") else bodies[bi]
+            if not body or not getattr(body, "isSolid", False):
+                continue
+            if not include_hidden and not getattr(body, "isVisible", True):
+                continue
+            dkey = _body_dedup_key(body, occ, f"occ_{bi}")
+            if dkey in seen_keys:
+                continue
+            seen_keys.add(dkey)
+            occ_name = getattr(occ, "name", "Component")
+            bname = f"{occ_name} - {body.name}" if multi else occ_name
+            out_pairs.append((body, bname, "Component", dkey))
+
+    children = getattr(occ, "childOccurrences", None)
+    if children is not None:
+        ccount = children.count if hasattr(children, "count") else len(children)
+        for ci in range(ccount):
+            child = children.item(ci) if hasattr(children, "item") else children[ci]
+            _collect_occurrence_bodies_recursive(child, include_hidden, seen_keys, out_pairs)
+
+
+def collect_target_bodies(
+    design: Any,
+    include_hidden: bool = False,
+    selected_entities: Optional[List[Any]] = None,
+) -> List[Tuple[Any, str, str, str]]:
+    """Resolve user selection (or full design) into a deduplicated list of (body, name, source_type, key).
+
+    Selecting any assembly / sub-assembly Occurrence automatically traverses ALL nested
+    childOccurrences and solid bodies recursively!
+    """
+    try:
+        import adsk.fusion  # type: ignore
+        body_cls = adsk.fusion.BRepBody
+        occ_cls = adsk.fusion.Occurrence
+        comp_cls = adsk.fusion.Component
+    except Exception:
+        body_cls = occ_cls = comp_cls = None  # allows pure-Python unit tests with duck-typed mocks
+
+    root = design.rootComponent
+    seen_keys: set = set()
+    out_pairs: List[Tuple[Any, str, str, str]] = []
+
+    def _add_root_bodies(comp: Any) -> None:
+        rbodies = getattr(comp, "bRepBodies", None)
+        if rbodies is None:
+            return
+        count = rbodies.count if hasattr(rbodies, "count") else len(rbodies)
+        for bi in range(count):
+            body = rbodies.item(bi) if hasattr(rbodies, "item") else rbodies[bi]
+            if not body or not getattr(body, "isSolid", False):
+                continue
+            vis = getattr(body, "isVisible", getattr(body, "isLightBulbOn", True))
+            if not include_hidden and not vis:
+                continue
+            dkey = _body_dedup_key(body, None, f"root_{bi}")
+            if dkey in seen_keys:
+                continue
+            seen_keys.add(dkey)
+            out_pairs.append((body, getattr(body, "name", "") or f"Body_{bi + 1}", "Body", dkey))
+
+    def _add_all_from_root() -> None:
+        _add_root_bodies(root)
+        # Traverse top-level occurrences recursively (or allOccurrences)
+        top_occs = getattr(root, "occurrences", None)
+        if top_occs is not None:
+            ocount = top_occs.count if hasattr(top_occs, "count") else len(top_occs)
+            for oi in range(ocount):
+                occ = top_occs.item(oi) if hasattr(top_occs, "item") else top_occs[oi]
+                _collect_occurrence_bodies_recursive(occ, include_hidden, seen_keys, out_pairs)
+        else:
+            all_occs = getattr(root, "allOccurrences", [])
+            ocount = all_occs.count if hasattr(all_occs, "count") else len(all_occs)
+            for oi in range(ocount):
+                occ = all_occs.item(oi) if hasattr(all_occs, "item") else all_occs[oi]
+                _collect_occurrence_bodies_recursive(occ, include_hidden, seen_keys, out_pairs)
+
+    if not selected_entities:
+        _add_all_from_root()
+        return out_pairs
+
+    for i, ent in enumerate(selected_entities):
+        is_body = (body_cls is not None and isinstance(ent, body_cls)) or (
+            body_cls is None and hasattr(ent, "isSolid") and not hasattr(ent, "childOccurrences")
+        )
+        is_occ = (occ_cls is not None and isinstance(ent, occ_cls)) or (
+            occ_cls is None and hasattr(ent, "childOccurrences")
+        )
+        is_comp = (comp_cls is not None and isinstance(ent, comp_cls)) or (
+            comp_cls is None and hasattr(ent, "occurrences") and not hasattr(ent, "childOccurrences")
+        )
+
+        if is_occ:
+            _collect_occurrence_bodies_recursive(ent, include_hidden, seen_keys, out_pairs)
+        elif is_comp:
+            if ent == root:
+                _add_all_from_root()
+            else:
+                _add_root_bodies(ent)
+                sub_occs = getattr(ent, "occurrences", None)
+                if sub_occs is not None:
+                    scount = sub_occs.count if hasattr(sub_occs, "count") else len(sub_occs)
+                    for si in range(scount):
+                        socc = sub_occs.item(si) if hasattr(sub_occs, "item") else sub_occs[si]
+                        _collect_occurrence_bodies_recursive(socc, include_hidden, seen_keys, out_pairs)
+        elif is_body:
+            if not getattr(ent, "isSolid", False):
+                continue
+            if not include_hidden and not getattr(ent, "isVisible", True):
+                continue
+            occ = getattr(ent, "assemblyContext", None)
+            dkey = _body_dedup_key(ent, occ, f"sel_{i}")
+            if dkey in seen_keys:
+                continue
+            seen_keys.add(dkey)
+            if occ:
+                occ_bodies = getattr(occ, "bRepBodies", None)
+                bcount = occ_bodies.count if hasattr(occ_bodies, "count") else (len(occ_bodies) if occ_bodies else 1)
+                bname = occ.name if bcount == 1 else f"{occ.name} - {ent.name}"
+                out_pairs.append((ent, bname, "Component", dkey))
+            else:
+                out_pairs.append((ent, getattr(ent, "name", "") or f"Body_{i + 1}", "Body", dkey))
+
+    return out_pairs
+
+
 def extract_bodies_from_active_design(
     design: Any,
     config: BOMConfig,
@@ -304,64 +458,17 @@ def extract_bodies_from_active_design(
 ) -> List[RawBodyGeometry]:
     """Traverse active Fusion 360 design (or explicit user selection) for all solid bodies & components.
 
-    Uses `occ.bRepBodies` (world-space proxy bodies) so every tilted/rotated beam in nested
-    sub-assemblies is extracted with its true world transform and accurate B-Rep geometry!
+    Uses `occ.bRepBodies` (world-space proxy bodies) and recursively traverses `childOccurrences`
+    when any assembly or sub-assembly is selected!
     """
-    import adsk.fusion  # type: ignore
-
+    target_pairs = collect_target_bodies(
+        design,
+        include_hidden=config.include_hidden_bodies,
+        selected_entities=selected_entities,
+    )
     results: List[RawBodyGeometry] = []
-    seen_tokens = set()
-    root = design.rootComponent
-
-    def _add_body(body: Any, name: str, src_type: str, idx: int) -> None:
-        if not body or not body.isSolid:
-            return
-        if not config.include_hidden_bodies and not body.isVisible:
-            return
-        tok = getattr(body, "entityToken", None) or f"{src_type}_{name}_{idx}"
-        if tok in seen_tokens:
-            return
-        seen_tokens.add(tok)
-        raw = extract_body_from_fusion(body, name, src_type, str(tok))
+    for body, name, src_type, dkey in target_pairs:
+        raw = extract_body_from_fusion(body, name, src_type, dkey)
         if raw:
             results.append(raw)
-
-    # Mode 1: Explicit user selection (BRepBodies and/or Occurrences)
-    if selected_entities:
-        for i, ent in enumerate(selected_entities):
-            if isinstance(ent, adsk.fusion.BRepBody):
-                occ = ent.assemblyContext
-                if occ:
-                    bname = occ.name if occ.bRepBodies.count == 1 else f"{occ.name} - {ent.name}"
-                    _add_body(ent, bname, "Component", i)
-                else:
-                    _add_body(ent, ent.name or f"Body_{i + 1}", "Body", i)
-            elif isinstance(ent, adsk.fusion.Occurrence):
-                if not config.include_hidden_bodies and not ent.isVisible:
-                    continue
-                multi = ent.bRepBodies.count > 1
-                for bi, body in enumerate(ent.bRepBodies):
-                    bname = f"{ent.name} - {body.name}" if multi else ent.name
-                    _add_body(body, bname, "Component", i * 100 + bi)
-        return results
-
-    # Mode 2: Full Design Traversal (Standalone Root Bodies + All Component Occurrences)
-    for bi, body in enumerate(root.bRepBodies):
-        if not config.include_hidden_bodies and not body.isLightBulbOn:
-            continue
-        _add_body(body, body.name or f"Body_{bi + 1}", "Body", bi)
-
-    for oi, occ in enumerate(root.allOccurrences):
-        if not config.include_hidden_bodies and not occ.isVisible:
-            continue
-        # Use occ.bRepBodies (world-space proxy bodies!) — automatically applies nested transforms
-        bodies = occ.bRepBodies
-        multi = bodies.count > 1
-        for bi in range(bodies.count):
-            body = bodies.item(bi)
-            if not config.include_hidden_bodies and not body.isVisible:
-                continue
-            bname = f"{occ.name} - {body.name}" if multi else occ.name
-            _add_body(body, bname, "Component", (oi + 1) * 1000 + bi)
-
     return results
