@@ -106,6 +106,20 @@ Copy the unzipped `SmartWoodBOM` folder to:
 python cli.py path/to/assembly.sc --project-name "Pergola_Rev2" --prior-snapshot prev_snapshot.json
 python cli.py path/to/frame.step --material Steel --kerf 3.0 --stop-block-sort
 ```
+<img width="1912" height="922" alt="image" src="https://github.com/user-attachments/assets/8bbb5ffe-5345-4014-bd47-95a6f4ded31f" />
+<img width="302" height="207" alt="image" src="https://github.com/user-attachments/assets/ba929285-256f-4682-bd66-1cdd53dce0d4" />
+<img width="1902" height="911" alt="image" src="https://github.com/user-attachments/assets/401fc3ae-a781-4873-bac9-5801410236ec" />
+<img width="1165" height="332" alt="image" src="https://github.com/user-attachments/assets/8047bc17-1077-4f86-86cc-6e6e934db5d0" />
+<img width="1326" height="296" alt="image" src="https://github.com/user-attachments/assets/8e3c7da9-e7b8-492e-ba64-be986516bf6e" />
+<img width="902" height="378" alt="image" src="https://github.com/user-attachments/assets/bc14b5f1-2fb8-41ad-b077-e737c7029800" />
+<img width="1384" height="171" alt="image" src="https://github.com/user-attachments/assets/da7180cc-77ce-4be7-899f-21b045ffc5e0" />
+
+
+
+
+
+
+
 
 ---
 
