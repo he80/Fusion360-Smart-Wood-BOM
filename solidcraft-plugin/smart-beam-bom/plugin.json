@@ -1,0 +1,195 @@
+{
+  "id": "smart-beam-bom",
+  "name": "Smart Beam BOM",
+  "version": "2.1.0",
+  "min_host_version": "0.54.0",
+  "description": "Beam Cut-List, Flat Horizontal Shop Drawings, Partial End Angles/Radii, LH/RH Chirality, True Weight/CoG, 1D Stock Nesting & Excel/SVG/DXF Exporter.",
+  "capabilities": ["commands@0.2", "ui@0.1"],
+  "updates": {
+    "github": "he80/Fusion360-Smart-Wood-BOM"
+  },
+  "runtime": {
+    "module": "smart-beam-bom.wasm",
+    "commands": [
+      "inspect.measure",
+      "model.faces",
+      "model.edges",
+      "inspect.classify_points"
+    ],
+    "entries": [
+      {
+        "name": "analyze",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "default_material": {
+              "type": "string",
+              "title": "Default Material",
+              "enum": ["Pine", "Cedar", "Oak", "Steel", "Aluminum"],
+              "default": "Pine"
+            },
+            "saw_kerf_mm": {
+              "type": "number",
+              "title": "Saw Kerf",
+              "default": 4.0,
+              "minimum": 0.0,
+              "maximum": 15.0,
+              "unit": "mm"
+            },
+            "use_rough_length": {
+              "type": "boolean",
+              "title": "Use Rough Stock Length",
+              "default": false
+            },
+            "snap_interval_mm": {
+              "type": "number",
+              "title": "Snap Increment",
+              "default": 5.0,
+              "minimum": 0.5,
+              "maximum": 50.0,
+              "unit": "mm"
+            },
+            "stop_block_sort": {
+              "type": "boolean",
+              "title": "Saw Stop-Block Sort",
+              "default": false
+            }
+          }
+        },
+        "slots": [
+          {"kind": "ribbon", "name": "Model"}
+        ]
+      },
+      {
+        "name": "export-bom",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "project_name": {
+              "type": "string",
+              "title": "Project Name",
+              "default": "BeamProject"
+            },
+            "default_material": {
+              "type": "string",
+              "title": "Default Material",
+              "enum": ["Pine", "Cedar", "Oak", "Steel", "Aluminum"],
+              "default": "Pine"
+            },
+            "currency": {
+              "type": "string",
+              "title": "Currency",
+              "default": "NIS"
+            },
+            "saw_kerf_mm": {
+              "type": "number",
+              "title": "Saw Kerf",
+              "default": 4.0,
+              "minimum": 0.0,
+              "maximum": 15.0,
+              "unit": "mm"
+            },
+            "use_rough_length": {
+              "type": "boolean",
+              "title": "Use Rough Stock Length",
+              "default": false
+            },
+            "snap_interval_mm": {
+              "type": "number",
+              "title": "Snap Increment",
+              "default": 5.0,
+              "minimum": 0.5,
+              "maximum": 50.0,
+              "unit": "mm"
+            },
+            "stop_block_sort": {
+              "type": "boolean",
+              "title": "Saw Stop-Block Sort",
+              "default": false
+            }
+          }
+        },
+        "slots": [
+          {"kind": "ribbon", "name": "Model"},
+          {"kind": "menu", "name": "File"}
+        ]
+      },
+      {
+        "name": "refresh",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {}
+        }
+      }
+    ],
+    "ribbon_groups": [
+      {
+        "label": "Smart Beam BOM",
+        "entries": ["analyze", "export-bom"]
+      }
+    ],
+    "ui": {
+      "ui_version": 1,
+      "panels": [
+        {
+          "id": "beam-bom",
+          "title": "Smart Beam BOM",
+          "zones": ["bottom", "right"],
+          "layout": {
+            "root": 0,
+            "nodes": [
+              {"widget": {"group": [1, 2]}},
+              {
+                "widget": {
+                  "toolbar": [
+                    {"label": "Refresh BOM", "icon": null, "entry": "refresh"}
+                  ]
+                }
+              },
+              {
+                "widget": {
+                  "table": {
+                    "bind": "/beams",
+                    "row_id": "id",
+                    "columns": [
+                      {"key": "part_id", "label": "ID", "unit": null},
+                      {"key": "name", "label": "Part Name", "unit": null},
+                      {"key": "qty", "label": "Qty", "unit": null},
+                      {"key": "hand", "label": "LH/RH", "unit": null},
+                      {"key": "material", "label": "Material", "unit": null},
+                      {"key": "length", "label": "Length", "unit": "length"},
+                      {"key": "section", "label": "b x a (mm)", "unit": null},
+                      {"key": "left_end", "label": "Left End", "unit": null},
+                      {"key": "right_end", "label": "Right End", "unit": null},
+                      {"key": "partial", "label": "Partial?", "unit": null},
+                      {"key": "weight", "label": "Unit kg", "unit": null}
+                    ],
+                    "select": "single",
+                    "on_select": null,
+                    "on_edit": null
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "workspaces": []
+    },
+    "permissions": {
+      "files": [
+        {"name": "exports", "read": false, "write": true}
+      ]
+    },
+    "limits": {
+      "fuel": 5000000000,
+      "memory_mib": 64,
+      "deadline_ms": 15000,
+      "host_calls": 256
+    }
+  }
+}

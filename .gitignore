@@ -5,3 +5,6 @@ smart_wood_bom_settings.json
 .DS_Store
 Thumbs.db
 *.tmp
+solidcraft-plugin/src-crate/target/
+solidcraft-plugin/smart-beam-bom/smart-beam-bom.wasm
+

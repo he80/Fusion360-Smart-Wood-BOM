@@ -1,0 +1,21 @@
+{
+  "entry": "analyze",
+  "design": "test_beam.sc",
+  "params": {
+    "default_material": "Pine",
+    "saw_kerf_mm": 4.0,
+    "use_rough_length": false,
+    "snap_interval_mm": 5.0,
+    "stop_block_sort": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "unique_beams": 1,
+        "total_beams": 1,
+        "partial_end_groups": 1,
+        "stock_bars": 1
+      }
+    }
+  }
+}

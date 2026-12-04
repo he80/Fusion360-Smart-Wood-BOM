@@ -1,0 +1,13 @@
+{
+  "entry": "refresh",
+  "design": "test_beam.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "unique_beams": 1,
+        "total_beams": 1
+      }
+    }
+  }
+}

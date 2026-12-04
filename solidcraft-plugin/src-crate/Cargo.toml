@@ -1,0 +1,16 @@
+[package]
+name = "smart-beam-bom"
+version = "2.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.51"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

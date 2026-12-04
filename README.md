@@ -87,8 +87,8 @@ irm https://raw.githubusercontent.com/he80/Fusion360-Smart-Wood-BOM/main/install
 ```
 It downloads the latest release, preserves any saved settings, and installs directly into Fusion 360's Add-Ins folder.
 
-### Option B: 1-Click Installer from Release ZIP (Windows & Mac)
-1. Download `SmartWoodBOM-v2.0.1.zip` from the [Releases page](https://github.com/he80/Fusion360-Smart-Wood-BOM/releases).
+### Option B: 1-Click Installer from Source ZIP (Windows & Mac)
+1. Download **Source code (zip)** from the [Releases page](https://github.com/he80/Fusion360-Smart-Wood-BOM/releases).
 2. Unzip it and double-click:
    - **Windows:** `Install_Windows.bat` *(to remove later, run `Uninstall_Windows.bat`)*
    - **Mac:** `Install_Mac.command`
@@ -96,16 +96,25 @@ It downloads the latest release, preserves any saved settings, and installs dire
 4. Click **Smart Beam BOM & Drawings** on the **Utilities** toolbar.
    - **Tip:** Select any **assembly** or **sub-assembly** and all nested child components & bodies are included automatically — or leave the selection empty to process the entire visible design!
 
-### Option C: Manual Install
-Copy the unzipped `SmartWoodBOM` folder to:
+### Option C: Manual Fusion 360 Install
+Copy the unzipped folder (renamed to `SmartWoodBOM`) to:
 - **Windows:** `%appdata%\Autodesk\Autodesk Fusion 360\API\AddIns\SmartWoodBOM`
 - **macOS:** `~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/SmartWoodBOM`
 
-### SolidCraft / STEP Standalone CLI
-```bash
-python cli.py path/to/assembly.sc --project-name "Pergola_Rev2" --prior-snapshot prev_snapshot.json
-python cli.py path/to/frame.step --material Steel --kerf 3.0 --stop-block-sort
-```
+---
+
+### SolidCraft Desktop — Native 1-Click Install from GitHub URL!
+This repository ships a native, sandboxed **WebAssembly (`craft:plugin@0.2.0`) SolidCraft plugin** with a live docked **Smart Beam BOM** table panel and automatic update checks:
+
+1. Open **SolidCraft** -> **Preferences > Plugins** (or **File > Plugins…**).
+2. Click **Install from URL…** and paste:
+   ```text
+   https://github.com/he80/Fusion360-Smart-Wood-BOM
+   ```
+3. Click **Review package**, choose your preferred **`exports`** folder for Excel/SVG/DXF/CSV outputs, and click **Install** (no restart needed!).
+4. Open the **Model** tab -> **Plugins -> Smart Beam BOM** to run **Analyze** (live docked BOM table) or **Export BOM** (writes `.xlsx`, `.csv`, Workshop Cut-Sheet `.svg`, 1D Cutting Map `.svg`, Supplier PO `.csv`, and 1:1 `.dxf`).
+
+*(You can also drag-and-drop any `.sc` or `.step` file onto `Run_SolidCraft_BOM.bat`, or run `python cli.py path/to/assembly.sc` for the Python CLI pipeline.)*
 
 ---
 
