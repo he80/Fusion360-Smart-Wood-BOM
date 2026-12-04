@@ -2,11 +2,11 @@
 ![GitHub repo size](https://img.shields.io/github/repo-size/he80/Fusion360-Smart-Wood-BOM?style=for-the-badge&color=blue)
 ![GitHub views](https://komarev.com/ghpvc/?username=he80-Fusion360-Smart-Wood-BOM&label=Views&color=orange&style=for-the-badge)
 
-# Smart Beam BOM, Weight/CoG Estimator & Shop-Drawing Generator (v2.0)
+# Smart Beam BOM, Weight/CoG Estimator & Shop-Drawing Generator (v2.2)
 
-A unified, CAD-agnostic **Beam Cut-List, Weight/CoG & Cost Estimator, Flat Horizontal Layout Generator, 1D Stock Nesting Optimizer, and Shop-Drawing Packet Suite** for outdoor furniture and structural fabrication (**wood, steel, and aluminum**).
+A unified, CAD-agnostic **Beam Cut-List, Weight/CoG & Cost Estimator, 3D Flat Horizontal Layout Generator, 1D Stock Nesting Optimizer, and Shop-Drawing Packet Suite** for outdoor furniture and structural fabrication (**wood, steel, and aluminum**).
 
-Supports **Autodesk Fusion 360** (Python Add-In) and **SolidCraft** (CLI / STEP B-Rep / MCP bridge) through a single shared Python Core Engine with **zero external Python dependencies**.
+Supports **Autodesk Fusion 360** (Python Add-In) and **SolidCraft** (native WebAssembly Plugin + CLI / STEP B-Rep bridge) with full feature parity across both CAD platforms.
 
 <p align="center">
   <img src="assets/demo.gif" alt="Smart Beam BOM v2.0 Animated Demo" width="100%" />
@@ -103,16 +103,20 @@ Copy the unzipped folder (renamed to `SmartWoodBOM`) to:
 
 ---
 
-### SolidCraft Desktop — Native 1-Click Install from GitHub URL!
-This repository ships a native, sandboxed **WebAssembly (`craft:plugin@0.2.0`) SolidCraft plugin** with a live docked **Smart Beam BOM** table panel and automatic update checks:
+### SolidCraft Desktop — Native 1-Click Install from GitHub URL! (v2.2 Full Fusion Parity)
+This repository ships a native, sandboxed **WebAssembly (`craft:plugin@0.2.0`) SolidCraft plugin** with full Autodesk Fusion option parity, **3D Flat Horizontal Beam Layout + XY Sketch Callouts**, a live docked **Smart Beam BOM** panel with one-click toolbar actions, and automatic update checks:
 
 1. Open **SolidCraft** -> **Preferences > Plugins** (or **File > Plugins…**).
 2. Click **Install from URL…** and paste:
    ```text
    https://github.com/he80/Fusion360-Smart-Wood-BOM
    ```
-3. Click **Review package**, choose your preferred **`exports`** folder for Excel/SVG/DXF/CSV outputs, and click **Install** (no restart needed!).
-4. Open the **Model** tab -> **Plugins -> Smart Beam BOM** to run **Analyze** (live docked BOM table) or **Export BOM** (writes `.xlsx`, `.csv`, Workshop Cut-Sheet `.svg`, 1D Cutting Map `.svg`, Supplier PO `.csv`, and 1:1 `.dxf`).
+   *(Already installed v2.1.0? Click **Check for updates** -> **Update to 2.2.0** in **Preferences > Plugins**!)*
+3. Click **Review package**, choose your preferred **`exports`** folder for Excel/PDF/SVG/DXF/CSV outputs, and click **Install** (no restart needed!).
+4. Run from **either** the **Smart Beam BOM** docked panel toolbar **or** **Model tab -> Plugins -> Smart Beam BOM**:
+   - **Flatten & Export All (`run-bom`)** — Full Fusion-parity dialog (Project Name, 3D Flat Horizontal Layout + Sketch Callouts, Unique vs. All instances, Aspect-Ratio filter, Rough vs. Net length + allowance, Smart Snap increment, Saw Stop-Block Sort, Material/Currency/Kerf/Price overrides, and individual toggles for `.xlsx`, `.csv`, multi-page Workshop Shop Packet `.pdf`, `.svg` Cut-Sheet & 1D Map, Supplier PO `.csv` & `.pdf`, 1:1 CNC `.dxf`, and Revision `.json` snapshot).
+   - **Flatten Beams (3D) (`flatten-beams`)** — Copies every beam flat onto the XY plane (`Z = 0`) with its widest face `b` flat and longest side `L` horizontal along `+X`, stacked neatly below your assembly with XY sketch labels and side-specific Left/Right end angle & radius callouts (`partial` flagged).
+   - **Analyze (`analyze` / `Refresh BOM`)** — Populates the live docked **Smart Beam BOM** table (Part ID, Qty, LH/RH, Material, Length, `b x a`, Left/Right Ends, Partial?, Unit kg).
 
 *(You can also drag-and-drop any `.sc` or `.step` file onto `Run_SolidCraft_BOM.bat`, or run `python cli.py path/to/assembly.sc` for the Python CLI pipeline.)*
 

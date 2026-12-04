@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "smart-beam-bom"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "serde_json",
  "wit-bindgen",

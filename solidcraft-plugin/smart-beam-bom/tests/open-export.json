@@ -1,0 +1,9 @@
+{
+  "entry": "open-export",
+  "design": "test_beam.sc",
+  "params": {},
+  "expect": {
+    "error": "any",
+    "message": "interactive_required"
+  }
+}

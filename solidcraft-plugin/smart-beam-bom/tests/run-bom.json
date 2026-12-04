@@ -1,0 +1,44 @@
+{
+  "entry": "run-bom",
+  "design": "test_beam.sc",
+  "params": {
+    "project_name": "PergolaTest",
+    "create_flat_layout": true,
+    "layout_unique_only": true,
+    "add_sketch_callouts": true,
+    "layout_spacing_mm": 120.0,
+    "default_material": "Pine",
+    "currency": "NIS",
+    "saw_kerf_mm": 4.0,
+    "export_xlsx": true,
+    "export_csv": true,
+    "export_pdf": true,
+    "export_svg": true,
+    "export_po": true,
+    "export_dxf": true,
+    "export_snapshot_json": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "unique_beams": 1,
+        "total_beams": 1,
+        "stock_bars": 1
+      }
+    },
+    "model": {
+      "body_count": 2
+    },
+    "files": [
+      "exports/PergolaTest_Cut_List.csv",
+      "exports/PergolaTest_BOM_Workbook.xlsx",
+      "exports/PergolaTest_Workshop_Shop_Packet.pdf",
+      "exports/PergolaTest_Workshop_CutSheet.svg",
+      "exports/PergolaTest_1D_Cutting_Map.svg",
+      "exports/PergolaTest_Supplier_PO.csv",
+      "exports/PergolaTest_Supplier_PO.pdf",
+      "exports/PergolaTest_CNC_Profiles_1to1.dxf",
+      "exports/PergolaTest_snapshot.json"
+    ]
+  }
+}

@@ -1,13 +1,16 @@
-//! Smart Beam BOM v2.1 — Native SolidCraft WebAssembly Component Plugin (`craft:plugin@0.2.0`).
+//! Smart Beam BOM v2.2 — Native SolidCraft WebAssembly Component Plugin (`craft:plugin@0.2.0`).
 //!
-//! Runs natively inside SolidCraft with zero external tools or network access:
+//! Full Fusion 360 feature parity running natively inside SolidCraft:
 //! - 3D OBB alignment (widest face `b` flat on XY, long side `L` horizontal along +X)
+//! - 3D Flat Horizontal Layout inside SolidCraft (`solid.move` copy + rigid 4x4 matrix)
+//!   with XY Sketch labels & side-specific Left/Right end angle & radius callouts (`partial`)
 //! - Left/Right end angles & radii with FULL vs. PARTIAL width-span detection (`partial`)
 //! - Chirality (LH / RH / SYM) mirror separation
 //! - True B-Rep volume x density weight (kg), longitudinal CoG (>25 kg marker), coating area (m^2)
 //! - 1D Best-Fit Decreasing linear stock nesting with saw kerf & auto-downsizing
-//! - Docked SolidCraft BOM table panel + CSV, styled XLSX (live formulas), SVG Cut-Sheet,
-//!   1D Cutting Map SVG, Supplier PO CSV, and 1:1 CNC DXF export into approved `exports` folder.
+//! - Docked SolidCraft BOM Panel with one-click Refresh, Flatten Beams (3D), and Export All buttons
+//! - Multi-format exporter: CSV, styled XLSX (live formulas), multi-page Vector PDF Shop Packet,
+//!   Supplier PO (CSV & PDF), SVG Cut-Sheet & 1D Cutting Map, 1:1 CNC DXF, and JSON snapshot.
 
 wit_bindgen::generate!({
     path: "wit",
@@ -21,7 +24,7 @@ use craft::plugin::ui::{
     self, ButtonSpec, Column, Declarations, DockZone, Layout, Node, PanelSpec, SelectionMode,
     TableSpec, UiEvent, Widget,
 };
-use craft::plugin::{commands, files};
+use craft::plugin::{commands, files, forms};
 use serde_json::{json, Value};
 
 struct Plugin;
@@ -61,6 +64,70 @@ fn fmt1(v: f64) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// Options (1-to-1 Parity with Fusion 360 Add-In Dialog)
+// ---------------------------------------------------------------------------
+
+struct RunOpts {
+    project_name: String,
+    create_flat_layout: bool,
+    layout_unique_only: bool,
+    add_sketch_callouts: bool,
+    layout_spacing_mm: f64,
+    filter_beams_only: bool,
+    min_aspect_ratio: f64,
+    use_rough_length: bool,
+    rough_length_allowance_mm: f64,
+    use_snapping: bool,
+    snap_interval_mm: f64,
+    stop_block_sort: bool,
+    export_xlsx: bool,
+    export_csv: bool,
+    export_pdf: bool,
+    export_svg: bool,
+    export_po: bool,
+    export_dxf: bool,
+    export_snapshot_json: bool,
+    default_material: String,
+    currency: String,
+    kerf_mm: f64,
+    pine_price: f64,
+    steel_price: f64,
+    aluminum_price: f64,
+}
+
+impl RunOpts {
+    fn from_params(p: &Value) -> Self {
+        Self {
+            project_name: p["project_name"].as_str().unwrap_or("BeamProject").trim().to_string(),
+            create_flat_layout: p["create_flat_layout"].as_bool().unwrap_or(true),
+            layout_unique_only: p["layout_unique_only"].as_bool().unwrap_or(true),
+            add_sketch_callouts: p["add_sketch_callouts"].as_bool().unwrap_or(true),
+            layout_spacing_mm: p["layout_spacing_mm"].as_f64().unwrap_or(120.0).clamp(20.0, 1000.0),
+            filter_beams_only: p["filter_beams_only"].as_bool().unwrap_or(false),
+            min_aspect_ratio: p["min_aspect_ratio"].as_f64().unwrap_or(3.0).clamp(1.0, 20.0),
+            use_rough_length: p["use_rough_length"].as_bool().unwrap_or(false),
+            rough_length_allowance_mm: p["rough_length_allowance_mm"].as_f64().unwrap_or(0.0).clamp(0.0, 200.0),
+            use_snapping: p["use_snapping"].as_bool().unwrap_or(true),
+            snap_interval_mm: p["snap_interval_mm"].as_f64().unwrap_or(5.0).clamp(0.5, 50.0),
+            stop_block_sort: p["stop_block_sort"].as_bool().unwrap_or(false),
+            export_xlsx: p["export_xlsx"].as_bool().unwrap_or(true),
+            export_csv: p["export_csv"].as_bool().unwrap_or(true),
+            export_pdf: p["export_pdf"].as_bool().unwrap_or(true),
+            export_svg: p["export_svg"].as_bool().unwrap_or(true),
+            export_po: p["export_po"].as_bool().unwrap_or(true),
+            export_dxf: p["export_dxf"].as_bool().unwrap_or(true),
+            export_snapshot_json: p["export_snapshot_json"].as_bool().unwrap_or(true),
+            default_material: p["default_material"].as_str().unwrap_or("Pine").to_string(),
+            currency: p["currency"].as_str().unwrap_or("NIS").to_string(),
+            kerf_mm: p["saw_kerf_mm"].as_f64().unwrap_or(4.0).clamp(0.0, 20.0),
+            pine_price: p["pine_price"].as_f64().unwrap_or(1800.0).max(0.0),
+            steel_price: p["steel_price"].as_f64().unwrap_or(7.5).max(0.0),
+            aluminum_price: p["aluminum_price"].as_f64().unwrap_or(22.0).max(0.0),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Material Catalog
 // ---------------------------------------------------------------------------
 
@@ -75,11 +142,12 @@ struct MatSpec {
 }
 
 const WOOD_STOCKS: &[i32] = &[2400, 2700, 3000, 3300, 3600, 3900, 4200, 4500, 4800, 5100, 5400, 5700, 6000];
+const PLY_STOCKS: &[i32] = &[2440];
 const METAL_STOCKS: &[i32] = &[6000];
 
-fn resolve_material(raw: &str, default_mat: &str) -> MatSpec {
+fn resolve_material(raw: &str, opts: &RunOpts) -> MatSpec {
     let probe = if raw.is_empty() || raw.eq_ignore_ascii_case("default") {
-        default_mat
+        opts.default_material.as_str()
     } else {
         raw
     };
@@ -87,15 +155,19 @@ fn resolve_material(raw: &str, default_mat: &str) -> MatSpec {
     if lower.contains("stainless") || lower.contains("304") || lower.contains("316") {
         MatSpec { name: "Stainless Steel", category: "steel", density: 8000.0, pricing_mode: "per_kg", unit_price: 19.0, stock_lengths: METAL_STOCKS }
     } else if lower.contains("steel") || lower.contains("iron") {
-        MatSpec { name: "Steel", category: "steel", density: 7850.0, pricing_mode: "per_kg", unit_price: 7.5, stock_lengths: METAL_STOCKS }
+        MatSpec { name: "Steel", category: "steel", density: 7850.0, pricing_mode: "per_kg", unit_price: opts.steel_price, stock_lengths: METAL_STOCKS }
     } else if lower.contains("alumin") || lower.contains("6061") || lower.contains("6063") {
-        MatSpec { name: "Aluminum", category: "aluminum", density: 2700.0, pricing_mode: "per_kg", unit_price: 22.0, stock_lengths: METAL_STOCKS }
+        MatSpec { name: "Aluminum", category: "aluminum", density: 2700.0, pricing_mode: "per_kg", unit_price: opts.aluminum_price, stock_lengths: METAL_STOCKS }
     } else if lower.contains("cedar") {
         MatSpec { name: "Cedar", category: "wood", density: 480.0, pricing_mode: "per_m3", unit_price: 2600.0, stock_lengths: WOOD_STOCKS }
     } else if lower.contains("oak") || lower.contains("walnut") || lower.contains("maple") {
         MatSpec { name: "Oak", category: "wood", density: 750.0, pricing_mode: "per_m3", unit_price: 4800.0, stock_lengths: WOOD_STOCKS }
+    } else if lower.contains("teak") || lower.contains("ipe") {
+        MatSpec { name: "Teak / Ipe", category: "wood", density: 850.0, pricing_mode: "per_m3", unit_price: 6500.0, stock_lengths: WOOD_STOCKS }
+    } else if lower.contains("plywood") || lower.contains("mdf") {
+        MatSpec { name: "Plywood", category: "wood", density: 650.0, pricing_mode: "per_m3", unit_price: 2400.0, stock_lengths: PLY_STOCKS }
     } else {
-        MatSpec { name: "Pine", category: "wood", density: 500.0, pricing_mode: "per_m3", unit_price: 1800.0, stock_lengths: WOOD_STOCKS }
+        MatSpec { name: "Pine", category: "wood", density: 500.0, pricing_mode: "per_m3", unit_price: opts.pine_price, stock_lengths: WOOD_STOCKS }
     }
 }
 
@@ -108,21 +180,26 @@ fn calc_cost(spec: &MatSpec, vol_m3: f64, wt_kg: f64, len_mm: f64) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
-// Analyzed Structures
+// Analyzed Structures (including World->Local OBB Frame for 3D Flattening!)
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]
+struct ObbFrame {
+    origin: Vec3,
+    x_ax: Vec3,
+    y_ax: Vec3,
+    z_ax: Vec3,
+}
+
+#[derive(Clone)]
 struct EndFeat {
-    end_side: String,       // "Left" or "Right"
-    feat_type: String,      // "angle" or "radius"
-    cut_kind: String,       // "square", "miter", "bevel", "compound", "fillet", "bullnose"
+    feat_type: String,
+    cut_kind: String,
     angle_deg: f64,
     bevel_deg: f64,
     radius_mm: f64,
-    span_y_mm: f64,
-    width_b_mm: f64,
     is_partial: bool,
-    corner: String,         // "full", "top", "bottom", "center"
+    corner: String,
     anchor_x: f64,
     anchor_y: f64,
     normal_local: Vec3,
@@ -153,6 +230,7 @@ impl EndFeat {
 
 #[derive(Clone)]
 struct BeamRec {
+    raw_body_name: String,
     name: String,
     material: String,
     category: String,
@@ -161,6 +239,7 @@ struct BeamRec {
     cut_l: f64,
     width_b: f64,
     thick_a: f64,
+    raw_b: f64,
     vol_m3: f64,
     area_m2: f64,
     unit_wt_kg: f64,
@@ -175,6 +254,7 @@ struct BeamRec {
     handedness: String,
     family_sig: String,
     proper_sig: String,
+    frame: ObbFrame,
 }
 
 #[derive(Clone)]
@@ -202,6 +282,7 @@ struct BeamGroup {
     total_area_m2: f64,
     total_cost: f64,
     rep: BeamRec,
+    members: Vec<BeamRec>,
 }
 
 struct BarPlan {
@@ -219,36 +300,12 @@ struct BarPlan {
     cuts: Vec<(String, f64)>,
 }
 
-struct RunOpts {
-    project_name: String,
-    default_material: String,
-    currency: String,
-    kerf_mm: f64,
-    use_rough_length: bool,
-    snap_interval_mm: f64,
-    stop_block_sort: bool,
-}
-
-impl RunOpts {
-    fn from_params(p: &Value) -> Self {
-        Self {
-            project_name: p["project_name"].as_str().unwrap_or("BeamProject").trim().to_string(),
-            default_material: p["default_material"].as_str().unwrap_or("Pine").to_string(),
-            currency: p["currency"].as_str().unwrap_or("NIS").to_string(),
-            kerf_mm: p["saw_kerf_mm"].as_f64().unwrap_or(4.0).clamp(0.0, 20.0),
-            use_rough_length: p["use_rough_length"].as_bool().unwrap_or(false),
-            snap_interval_mm: p["snap_interval_mm"].as_f64().unwrap_or(5.0).clamp(0.5, 50.0),
-            stop_block_sort: p["stop_block_sort"].as_bool().unwrap_or(false),
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
-// Core Geometry, Feature, Chirality & Nesting Engine (Pure Rust)
+// Core Geometry, Feature, Chirality & Nesting Engine
 // ---------------------------------------------------------------------------
 
-fn snap_val(v: f64, step: f64) -> f64 {
-    if step <= 0.0 { return (v * 10.0).round() / 10.0; }
+fn snap_val(v: f64, step: f64, enabled: bool) -> f64 {
+    if !enabled || step <= 0.0 { return (v * 10.0).round() / 10.0; }
     (v / step).round() * step
 }
 
@@ -257,40 +314,39 @@ fn clean_name(raw: &str) -> String {
     if base.is_empty() { "Beam".to_string() } else { base.to_string() }
 }
 
-fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), PluginError> {
+fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>, f64), PluginError> {
     let meas_str = commands::run("inspect.measure", "{}")?;
     let meas: Value = serde_json::from_str(&meas_str).map_err(|e| invalid("measure", e))?;
     let bodies = meas["bodies"].as_array().cloned().unwrap_or_default();
     if bodies.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), Vec::new(), 0.0));
     }
 
+    let mut min_model_y = 0.0f64;
     let mut recs: Vec<BeamRec> = Vec::new();
+
     for b in &bodies {
-        if !b["closed"].as_bool().unwrap_or(true) {
-            continue;
-        }
+        if !b["closed"].as_bool().unwrap_or(true) { continue; }
         let bname = b["name"].as_str().unwrap_or("Body").to_string();
+        // Skip previously generated flat layout copies so re-running never double-counts!
+        if bname.starts_with("FLAT_") { continue; }
+
         let mat_raw = b["material"].as_str().unwrap_or("");
         let vol_mm3 = b["volume_mm3"].as_f64().unwrap_or(0.0);
         let area_mm2 = b["area_mm2"].as_f64().unwrap_or(0.0);
         let com = parse_v3(&b["center_of_mass"]).unwrap_or([0.0, 0.0, 0.0]);
         let bb_min = parse_v3(&b["bbox"]["min"]).unwrap_or([0.0, 0.0, 0.0]);
         let bb_max = parse_v3(&b["bbox"]["max"]).unwrap_or([0.0, 0.0, 0.0]);
+        if bb_min[1] < min_model_y { min_model_y = bb_min[1]; }
 
         let faces_val: Value = commands::run("model.faces", &json!({"body": bname}).to_string())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_else(|| json!({"faces": []}));
+            .ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({"faces": []}));
         let edges_val: Value = commands::run("model.edges", &json!({"body": bname}).to_string())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_else(|| json!({"edges": []}));
+            .ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({"edges": []}));
 
         let faces = faces_val["faces"].as_array().cloned().unwrap_or_default();
         let edges = edges_val["edges"].as_array().cloned().unwrap_or_default();
 
-        // Collect all edge endpoints + midpoints + face centroids for tight OBB bounds
         let mut pts: Vec<Vec3> = Vec::new();
         let mut edge_dirs: Vec<(Vec3, f64)> = Vec::new();
         for e in &edges {
@@ -301,7 +357,6 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
                 let d = v_sub(p1, p0);
                 let dl = v_len(d);
                 let elen = e["length"].as_f64().unwrap_or(dl);
-                // Straight edge check: chord ~= curve length
                 if dl > 1.0 && (elen - dl).abs() < (dl * 0.02 + 0.5) {
                     edge_dirs.push((v_norm(d), dl));
                 }
@@ -347,12 +402,11 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
                   else if dy >= dz { [0.0, 1.0, 0.0] }
                   else { [0.0, 0.0, 1.0] };
         }
-        // Canonical sign of u_L
         if u_l[0].abs() > 0.1 { if u_l[0] < 0.0 { u_l = v_scale(u_l, -1.0); } }
         else if u_l[1].abs() > 0.1 { if u_l[1] < 0.0 { u_l = v_scale(u_l, -1.0); } }
         else if u_l[2] < 0.0 { u_l = v_scale(u_l, -1.0); }
 
-        // 2. Planar side faces perpendicular to u_L -> find flat face axes
+        // 2. Planar side faces perpendicular to u_L -> widest face b on XY
         let mut n_clusters: Vec<(Vec3, f64)> = Vec::new();
         for f in &faces {
             if f["surface_type"].as_str() != Some("plane") { continue; }
@@ -389,7 +443,6 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
             }
             (mn, mx)
         };
-        let (_, _) = proj_range(u_l);
         let (y10, y11) = proj_range(v1);
         let (y20, y21) = proj_range(v2);
         let (y_ax, z_ax) = if (y11 - y10) >= (y21 - y20) - 1e-3 {
@@ -404,7 +457,19 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
         let len_l = (x1 - x0).max(0.0);
         let width_b = (y1 - y0).max(0.0);
         let thick_a = (z1 - z0).max(0.0);
+
+        // Optional aspect-ratio beam filter
+        if opts.filter_beams_only {
+            if width_b <= 0.1 || thick_a <= 0.1
+                || (len_l / width_b) < opts.min_aspect_ratio
+                || (len_l / thick_a) < opts.min_aspect_ratio
+            {
+                continue;
+            }
+        }
+
         let origin = v_add(v_add(v_scale(u_l, x0), v_scale(y_ax, y0)), v_scale(z_ax, z0));
+        let frame = ObbFrame { origin, x_ax: u_l, y_ax, z_ax };
 
         let to_local_pt = |p: Vec3| -> Vec3 {
             let d = v_sub(p, origin);
@@ -412,7 +477,7 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
         };
         let to_local_vec = |v: Vec3| -> Vec3 { [v_dot(v, u_l), v_dot(v, y_ax), v_dot(v, z_ax)] };
 
-        // 3. Detect Left & Right End Angles and End Radii with FULL vs. PARTIAL span check
+        // 3. Left & Right End Angles and End Radii with FULL vs. PARTIAL span check
         let end_zone = (width_b * 1.75).max(thick_a * 1.75).max(25.0).min(len_l * 0.42);
         let mut left_feats: Vec<EndFeat> = Vec::new();
         let mut right_feats: Vec<EndFeat> = Vec::new();
@@ -423,7 +488,6 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
             let fc_w = parse_v3(&f["centroid"]).unwrap_or([0.0, 0.0, 0.0]);
             let fc = to_local_pt(fc_w);
 
-            // Gather vertices from edges whose name references this face
             let mut fpts: Vec<Vec3> = Vec::new();
             if !fname.is_empty() {
                 for e in &edges {
@@ -475,19 +539,9 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
                                  else { "center" };
 
                     let ef = EndFeat {
-                        end_side: end_side.into(),
-                        feat_type: "angle".into(),
-                        cut_kind: cut_kind.into(),
-                        angle_deg: a_deg,
-                        bevel_deg: b_deg,
-                        radius_mm: 0.0,
-                        span_y_mm: span_y,
-                        width_b_mm: width_b,
-                        is_partial,
-                        corner: corner.into(),
-                        anchor_x: fc[0],
-                        anchor_y: cy,
-                        normal_local: nl,
+                        feat_type: "angle".into(), cut_kind: cut_kind.into(),
+                        angle_deg: a_deg, bevel_deg: b_deg, radius_mm: 0.0,
+                        is_partial, corner: corner.into(), anchor_x: fc[0], anchor_y: cy, normal_local: nl,
                     };
                     if end_side == "Left" { left_feats.push(ef); } else { right_feats.push(ef); }
                 }
@@ -498,14 +552,11 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
                 if rad < 1.0 { continue; }
                 let axl = to_local_vec(v_norm(axw));
                 if axl[2].abs() < 0.90 && axl[1].abs() < 0.90 { continue; }
-                // Must touch beam end extremity (not an interior drill hole)
                 if end_side == "Left" && fx0 > (rad * 1.15).max(10.0) { continue; }
                 if end_side == "Right" && (len_l - fx1) > (rad * 1.15).max(10.0) { continue; }
-                // Distinguish convex end radius from concave hole: centroid closer to outside than axis
                 let orgl = to_local_pt(orgw);
-                let r_axis_to_c = [fc[0] - orgl[0], fc[1] - orgl[1]];
                 let outward_dir = if end_side == "Left" { -1.0 } else { 1.0 };
-                if r_axis_to_c[0] * outward_dir < -rad * 0.25 { continue; }
+                if (fc[0] - orgl[0]) * outward_dir < -rad * 0.25 { continue; }
 
                 let r_val = (rad * 10.0).round() / 10.0;
                 let w_ratio = if width_b > 0.1 { (span_y / width_b).min(1.0) } else { 1.0 };
@@ -515,37 +566,30 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
                              else if cy / width_b > 0.65 { "top" }
                              else { "center" };
                 let ef = EndFeat {
-                    end_side: end_side.into(),
                     feat_type: "radius".into(),
                     cut_kind: if is_partial { "fillet".into() } else { "bullnose".into() },
-                    angle_deg: 0.0,
-                    bevel_deg: 0.0,
-                    radius_mm: r_val,
-                    span_y_mm: span_y,
-                    width_b_mm: width_b,
-                    is_partial,
-                    corner: corner.into(),
-                    anchor_x: fc[0],
-                    anchor_y: cy,
+                    angle_deg: 0.0, bevel_deg: 0.0, radius_mm: r_val,
+                    is_partial, corner: corner.into(), anchor_x: fc[0], anchor_y: cy,
                     normal_local: [outward_dir, 0.0, 0.0],
                 };
                 if end_side == "Left" { left_feats.push(ef); } else { right_feats.push(ef); }
             }
         }
 
-        let prune = |mut list: Vec<EndFeat>, side: &str| -> Vec<EndFeat> {
+        let prune = |mut list: Vec<EndFeat>, is_left: bool| -> Vec<EndFeat> {
             let non_sq: Vec<EndFeat> = list.iter().filter(|f| !(f.feat_type == "angle" && f.cut_kind == "square")).cloned().collect();
             if !non_sq.is_empty() { return non_sq; }
             if !list.is_empty() { list.truncate(1); return list; }
             vec![EndFeat {
-                end_side: side.into(), feat_type: "angle".into(), cut_kind: "square".into(),
-                angle_deg: 90.0, bevel_deg: 0.0, radius_mm: 0.0, span_y_mm: width_b, width_b_mm: width_b,
-                is_partial: false, corner: "full".into(), anchor_x: if side == "Left" { 0.0 } else { len_l },
-                anchor_y: width_b * 0.5, normal_local: [if side == "Left" { -1.0 } else { 1.0 }, 0.0, 0.0],
+                feat_type: "angle".into(), cut_kind: "square".into(),
+                angle_deg: 90.0, bevel_deg: 0.0, radius_mm: 0.0,
+                is_partial: false, corner: "full".into(),
+                anchor_x: if is_left { 0.0 } else { len_l }, anchor_y: width_b * 0.5,
+                normal_local: [if is_left { -1.0 } else { 1.0 }, 0.0, 0.0],
             }]
         };
-        left_feats = prune(left_feats, "Left");
-        right_feats = prune(right_feats, "Right");
+        left_feats = prune(left_feats, true);
+        right_feats = prune(right_feats, false);
 
         let fmt_end = |feats: &[EndFeat]| -> String {
             let mut out = Vec::new();
@@ -571,7 +615,7 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
                              else if any_full { "Full" }
                              else { "Square" }.to_string();
 
-        // 4. Chirality (LH / RH / SYM) via rigid box rotations vs Y-mirror
+        // 4. Chirality (LH / RH / SYM)
         let sig_for = |rot: u8, mirror_y: bool| -> String {
             let mut toks: Vec<String> = Vec::new();
             for f in &all_non_sq {
@@ -611,15 +655,20 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
         };
 
         // 5. Weight, CoG, Hollow profile, Cut length
-        let spec = resolve_material(mat_raw, &opts.default_material);
+        let spec = resolve_material(mat_raw, opts);
         let net_l = (len_l * 10.0).round() / 10.0;
         let cut_l = if opts.use_rough_length {
-            (net_l / opts.snap_interval_mm).ceil() * opts.snap_interval_mm
+            let target = net_l + opts.rough_length_allowance_mm;
+            if opts.use_snapping && opts.snap_interval_mm > 0.0 {
+                (target / opts.snap_interval_mm).ceil() * opts.snap_interval_mm
+            } else {
+                target.ceil()
+            }
         } else {
             net_l
         };
-        let b_disp = snap_val(width_b, opts.snap_interval_mm);
-        let a_disp = snap_val(thick_a, opts.snap_interval_mm);
+        let b_disp = snap_val(width_b, opts.snap_interval_mm, opts.use_snapping);
+        let a_disp = snap_val(thick_a, opts.snap_interval_mm, opts.use_snapping);
         let obb_vol = len_l * width_b * thick_a;
         let eff_vol = if vol_mm3 > 0.0 { vol_mm3 } else { obb_vol };
         let fill = if obb_vol > 1.0 { eff_vol / obb_vol } else { 1.0 };
@@ -638,6 +687,7 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
         let cog_x = cog_l[0].clamp(0.0, len_l);
 
         recs.push(BeamRec {
+            raw_body_name: bname.clone(),
             name: clean_name(&bname),
             material: spec.name.to_string(),
             category: spec.category.to_string(),
@@ -646,6 +696,7 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
             cut_l,
             width_b: b_disp,
             thick_a: a_disp,
+            raw_b: width_b,
             vol_m3,
             area_m2,
             unit_wt_kg: unit_wt,
@@ -660,6 +711,7 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
             handedness,
             family_sig,
             proper_sig: best_proper,
+            frame,
         });
     }
 
@@ -674,7 +726,7 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
     for (_, list) in buckets {
         let rep = list[0].clone();
         let qty = list.len();
-        let spec = resolve_material(&rep.material, &opts.default_material);
+        let spec = resolve_material(&rep.material, opts);
         let u_cost = calc_cost(&spec, rep.vol_m3, rep.unit_wt_kg, rep.cut_l);
         groups.push(BeamGroup {
             part_id: String::new(),
@@ -700,6 +752,7 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
             total_area_m2: rep.area_m2 * (qty as f64),
             total_cost: u_cost * (qty as f64),
             rep,
+            members: list,
         });
     }
 
@@ -719,7 +772,6 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
         });
     }
 
-    // Assign Part IDs (pairing LH / RH twins under shared base number)
     let mut fam_nums: HashMap<String, usize> = HashMap::new();
     let mut seq = 1usize;
     for g in &mut groups {
@@ -733,7 +785,7 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
         }
     }
 
-    // 1D Linear Stock Nesting (Best-Fit Decreasing + auto-downsizing)
+    // 1D Linear Stock Nesting
     let mut sec_cuts: BTreeMap<(String, i32, i32, String), Vec<(String, f64, f64)>> = BTreeMap::new();
     for g in &groups {
         let obb_m3 = (g.net_l * g.width_b * g.thick_a) / 1e9;
@@ -748,7 +800,7 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
     for ((mat, wb10, ta10, _prof), mut items) in sec_cuts {
         let wb = wb10 as f64 / 10.0;
         let ta = ta10 as f64 / 10.0;
-        let spec = resolve_material(&mat, &opts.default_material);
+        let spec = resolve_material(&mat, opts);
         let max_stock = *spec.stock_lengths.last().unwrap_or(&6000);
         let eff_fill = items.first().map(|x| x.2).unwrap_or(1.0);
         items.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -801,11 +853,149 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>), Plug
         }
     }
 
-    Ok((groups, bars))
+    Ok((groups, bars, min_model_y))
 }
 
 // ---------------------------------------------------------------------------
-// Exporters (CSV, Pure-Rust OpenXML XLSX, Vector SVG Cut-Sheet & 1D Map, DXF)
+// 3D Flat Horizontal Layout Generator inside SolidCraft (solid.move + XY Sketch!)
+// ---------------------------------------------------------------------------
+
+fn build_world_to_flat_matrix(f: &ObbFrame, tx: f64, ty: f64, tz: f64) -> Value {
+    let rx_o = v_dot(f.x_ax, f.origin);
+    let ry_o = v_dot(f.y_ax, f.origin);
+    let rz_o = v_dot(f.z_ax, f.origin);
+    json!([
+        [f.x_ax[0], f.x_ax[1], f.x_ax[2], tx - rx_o],
+        [f.y_ax[0], f.y_ax[1], f.y_ax[2], ty - ry_o],
+        [f.z_ax[0], f.z_ax[1], f.z_ax[2], tz - rz_o],
+        [0.0, 0.0, 0.0, 1.0]
+    ])
+}
+
+fn flatten_beams_in_3d(
+    groups: &[BeamGroup],
+    min_model_y: f64,
+    opts: &RunOpts,
+) -> Result<Vec<String>, PluginError> {
+    let mut created_bodies: Vec<String> = Vec::new();
+    let mut placed: Vec<(&BeamRec, &BeamGroup, String, f64)> = Vec::new();
+
+    // Place flat layout cleanly below the existing 3D assembly in -Y at Z = 0
+    let mut y_cursor = min_model_y - opts.layout_spacing_mm.max(150.0);
+
+    for g in groups {
+        if opts.layout_unique_only {
+            let y_base = y_cursor - g.rep.raw_b.max(1.0);
+            let mat = build_world_to_flat_matrix(&g.rep.frame, 0.0, y_base, 0.0);
+            let body_name = format!("FLAT_{}_{}_x{}", g.part_id, safe_prefix(&g.name), g.qty);
+            let args = json!({
+                "bodies": [g.rep.raw_body_name],
+                "copy": true,
+                "matrix": mat,
+                "body_name": body_name
+            });
+            commands::run("solid.move", &args.to_string())?;
+            created_bodies.push(body_name.clone());
+            placed.push((&g.rep, g, body_name, y_base));
+            y_cursor = y_base - opts.layout_spacing_mm;
+        } else {
+            for (idx, m) in g.members.iter().enumerate() {
+                let y_base = y_cursor - m.raw_b.max(1.0);
+                let mat = build_world_to_flat_matrix(&m.frame, 0.0, y_base, 0.0);
+                let body_name = format!("FLAT_{}_{}_{}", g.part_id, safe_prefix(&g.name), idx + 1);
+                let args = json!({
+                    "bodies": [m.raw_body_name],
+                    "copy": true,
+                    "matrix": mat,
+                    "body_name": body_name
+                });
+                commands::run("solid.move", &args.to_string())?;
+                created_bodies.push(body_name.clone());
+                placed.push((m, g, body_name, y_base));
+                y_cursor = y_base - opts.layout_spacing_mm;
+            }
+        }
+    }
+
+    // Add XY Sketch with Part IDs, dimensions, and side-specific Left/Right end angles & radii ('partial')!
+    if opts.add_sketch_callouts && !placed.is_empty() {
+        if commands::run("sketch.create", &json!({"plane": "XY", "name": "Flat_Beam_Callouts"}).to_string()).is_ok() {
+            for (rec, grp, _bname, y_base) in &placed {
+                let l = rec.net_l;
+                let b = rec.raw_b.max(1.0);
+                let th = (b * 0.22).clamp(10.0, 24.0);
+                let hand_tag = if grp.handedness == "SYM" { String::new() } else { format!(" [{}]", grp.handedness) };
+                let hdr = format!(
+                    "{}{} {} | QTY: {} | {} | L={} x b={} x a={} mm | {:.2} kg",
+                    grp.part_id, hand_tag, grp.name, grp.qty, grp.material,
+                    fmt1(grp.cut_l), fmt1(grp.width_b), fmt1(grp.thick_a), grp.unit_wt_kg
+                );
+                let _ = commands::run("sketch.text", &json!({
+                    "text": hdr,
+                    "at": [0.0, y_base + b + 12.0],
+                    "height": th,
+                    "align": "left"
+                }).to_string());
+
+                // Left End callouts on the LEFT side (and top/bottom corner where they appear)
+                for (i, ef) in rec.left_feats.iter().enumerate() {
+                    let ty = match ef.corner.as_str() {
+                        "top" => y_base + b - th * (0.5 + i as f64 * 1.4),
+                        "bottom" => y_base + th * (0.5 + i as f64 * 1.4),
+                        _ => y_base + b * 0.5 + (i as f64) * th * 1.4,
+                    };
+                    let lx = -(b * 0.45).max(35.0);
+                    let _ = commands::run("sketch.line", &json!({
+                        "points": [[ef.anchor_x, y_base + ef.anchor_y], [lx, ty]],
+                        "construction": true
+                    }).to_string());
+                    let _ = commands::run("sketch.text", &json!({
+                        "text": ef.short_label(),
+                        "at": [lx - 6.0, ty - th * 0.4],
+                        "height": th * 0.85,
+                        "align": "right"
+                    }).to_string());
+                }
+
+                // Right End callouts on the RIGHT side (and top/bottom corner where they appear)
+                for (i, ef) in rec.right_feats.iter().enumerate() {
+                    let ty = match ef.corner.as_str() {
+                        "top" => y_base + b - th * (0.5 + i as f64 * 1.4),
+                        "bottom" => y_base + th * (0.5 + i as f64 * 1.4),
+                        _ => y_base + b * 0.5 + (i as f64) * th * 1.4,
+                    };
+                    let rx = l + (b * 0.45).max(35.0);
+                    let _ = commands::run("sketch.line", &json!({
+                        "points": [[ef.anchor_x, y_base + ef.anchor_y], [rx, ty]],
+                        "construction": true
+                    }).to_string());
+                    let _ = commands::run("sketch.text", &json!({
+                        "text": ef.short_label(),
+                        "at": [rx + 6.0, ty - th * 0.4],
+                        "height": th * 0.85,
+                        "align": "left"
+                    }).to_string());
+                }
+
+                // CoG label for heavy beams (> 25 kg)
+                if grp.show_cog {
+                    let _ = commands::run("sketch.text", &json!({
+                        "text": format!("CoG @{:.0}mm ({:.1}kg)", grp.cog_x, grp.unit_wt_kg),
+                        "at": [grp.cog_x, y_base - th * 1.3],
+                        "height": th * 0.8,
+                        "align": "center"
+                    }).to_string());
+                }
+            }
+            let _ = commands::run("sketch.finish", "{}");
+        }
+    }
+
+    Ok(created_bodies)
+}
+
+// ---------------------------------------------------------------------------
+// Exporters (CSV, XLSX, SVG, DXF, Pure-Rust Multi-Page Vector PDF, Snapshot JSON)
 // ---------------------------------------------------------------------------
 
 fn xml_esc(s: &str) -> String {
@@ -888,7 +1078,6 @@ fn build_cutsheet_svg(groups: &[BeamGroup], project: &str) -> String {
             bx + bw * 0.5, by + bh * 0.5 + 3.5, fmt1(g.width_b)
         ));
 
-        // Left & Right End Callouts on the side where they appear
         for (i, ef) in g.rep.left_feats.iter().enumerate() {
             let lbl = ef.short_label();
             let (bg, st, fg) = if ef.is_partial { ("#FEF3C7", "#D97706", "#92400E") } else { ("#DBEAFE", "#2563EB", "#1E3A8A") };
@@ -984,7 +1173,7 @@ fn build_nesting_svg(bars: &[BarPlan], project: &str) -> String {
     svg
 }
 
-fn build_dxf(groups: &[BeamGroup]) -> String {
+fn build_dxf(groups: &[BeamGroup], spacing: f64) -> String {
     let mut d = String::from(
         "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
          0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n2\n\
@@ -997,26 +1186,154 @@ fn build_dxf(groups: &[BeamGroup]) -> String {
         let l = g.net_l.max(1.0);
         let b = g.width_b.max(1.0);
         let yb = y_cur - b;
-        let segs = [
-            (0.0, yb, l, yb),
-            (l, yb, l, yb + b),
-            (l, yb + b, 0.0, yb + b),
-            (0.0, yb + b, 0.0, yb),
-        ];
-        for (x1, y1, x2, y2) in segs {
+        for (x1, y1, x2, y2) in [(0.0, yb, l, yb), (l, yb, l, yb + b), (l, yb + b, 0.0, yb + b), (0.0, yb + b, 0.0, yb)] {
             d.push_str(&format!("0\nLINE\n8\nCUT\n10\n{x1:.3}\n20\n{y1:.3}\n30\n0\n11\n{x2:.3}\n21\n{y2:.3}\n31\n0\n"));
         }
         let lbl = format!("{} [{}] {} QTY:{} {}x{}x{}mm L:{} R:{}",
             g.part_id, g.handedness, g.name, g.qty, fmt1(g.cut_l), fmt1(g.width_b), fmt1(g.thick_a),
             g.left_summary.replace('°', " deg"), g.right_summary.replace('°', " deg"));
         d.push_str(&format!("0\nTEXT\n8\nANNOTATION\n10\n0\n20\n{:.3}\n30\n0\n40\n16\n1\n{lbl}\n", yb + b + 15.0));
-        y_cur = yb - 120.0;
+        y_cur = yb - spacing;
     }
     d.push_str("0\nENDSEC\n0\nEOF\n");
     d
 }
 
-// Pure-Rust minimal Store-mode ZIP builder for genuine OpenXML .xlsx workbook (zero external crates!)
+// Pure-Rust minimal Vector PDF 1.4 builder for Workshop Packet & Supplier PO
+fn pdf_esc(s: &str) -> String {
+    let mut out = String::new();
+    for ch in s.replace('°', " deg").replace('×', "x").chars() {
+        match ch {
+            '\\' | '(' | ')' => { out.push('\\'); out.push(ch); }
+            c if (32..=126).contains(&(c as u32)) => out.push(c),
+            _ => out.push(' '),
+        }
+    }
+    out
+}
+
+fn assemble_pdf(page_streams: &[String]) -> Vec<u8> {
+    let mut objs: Vec<Vec<u8>> = Vec::new();
+    let kids: Vec<String> = (0..page_streams.len()).map(|i| format!("{} 0 R", 5 + 2 * i)).collect();
+    objs.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    objs.push(format!("<< /Type /Pages /Kids [ {} ] /Count {} >>", kids.join(" "), page_streams.len()).into_bytes());
+    objs.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec());
+    objs.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_vec());
+    for (i, st) in page_streams.iter().enumerate() {
+        let cid = 6 + 2 * i;
+        objs.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 841.89 595.28] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {cid} 0 R >>").into_bytes());
+        objs.push(format!("<< /Length {} >>\nstream\n{}\nendstream", st.len(), st).into_bytes());
+    }
+    let mut out: Vec<u8> = b"%PDF-1.4\n".to_vec();
+    let mut offs = vec![0usize];
+    for (i, o) in objs.iter().enumerate() {
+        offs.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        out.extend_from_slice(o);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for off in &offs[1..] {
+        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
+    out
+}
+
+fn build_shop_packet_pdf(groups: &[BeamGroup], bars: &[BarPlan], project: &str, currency: &str) -> Vec<u8> {
+    let mut pages = Vec::new();
+    let tot_qty: usize = groups.iter().map(|g| g.qty).sum();
+    let tot_wt: f64 = groups.iter().map(|g| g.total_wt_kg).sum();
+    let tot_cost: f64 = bars.iter().map(|b| b.bar_cost).sum();
+
+    // Page 1: BOM Summary
+    let mut p1 = format!(
+        "0.06 0.09 0.16 rg 0 545 842 50 re f\n\
+         BT 1 1 1 rg /F2 14 Tf 1 0 0 1 28 570 Tm (WORKSHOP BEAM PACKET - {}) Tj ET\n\
+         BT 0.8 0.85 0.9 rg /F1 9 Tf 1 0 0 1 28 555 Tm (Beams: {} pcs ({} unique) | Weight: {:.2} kg | Stock Bars: {} | Est Purchase: {:.2} {}) Tj ET\n",
+        pdf_esc(project), tot_qty, groups.len(), tot_wt, bars.len(), tot_cost, pdf_esc(currency)
+    );
+    let mut y = 515.0;
+    p1.push_str("0.12 0.23 0.37 rg 28 510 786 18 re f BT 1 1 1 rg /F2 8 Tf 1 0 0 1 34 516 Tm (ID        Part Name             Qty  Hand  Material   L x b x a (mm)    Left End            Right End           Partial     Unit kg) Tj ET\n");
+    y -= 20.0;
+    for g in groups.iter().take(24) {
+        let line = format!(
+            "{:<9} {:<21} {:<4} {:<5} {:<10} {:<17} {:<19} {:<19} {:<11} {:.2}",
+            g.part_id, &g.name.chars().take(20).collect::<String>(), g.qty, g.handedness,
+            &g.material.chars().take(9).collect::<String>(),
+            format!("{}x{}x{}", fmt1(g.cut_l), fmt1(g.width_b), fmt1(g.thick_a)),
+            &g.left_summary.chars().take(18).collect::<String>(),
+            &g.right_summary.chars().take(18).collect::<String>(),
+            g.partial_status, g.unit_wt_kg
+        );
+        p1.push_str(&format!("BT 0.1 0.14 0.2 rg /F1 7.5 Tf 1 0 0 1 34 {y:.1} Tm ({}) Tj ET\n", pdf_esc(&line)));
+        y -= 16.0;
+    }
+    pages.push(p1);
+
+    // Page 2+: Stacked 2D Beam Drawings (4 per page)
+    for chunk in groups.chunks(4) {
+        let mut p = format!(
+            "0.06 0.09 0.16 rg 0 545 842 50 re f\n\
+             BT 1 1 1 rg /F2 13 Tf 1 0 0 1 28 570 Tm (2D FLAT HORIZONTAL BEAM CUT-SHEETS - {}) Tj ET\n\
+             BT 0.8 0.85 0.9 rg /F1 8.5 Tf 1 0 0 1 28 555 Tm (Widest face b flat on XY, long side L horizontal | End angles & radii indicated on side where they appear) Tj ET\n",
+            pdf_esc(project)
+        );
+        let mut cy = 420.0;
+        for g in chunk {
+            let l = g.net_l.max(1.0);
+            let b = g.width_b.max(1.0);
+            let sc = (480.0 / l).min(36.0 / b);
+            let bw = l * sc;
+            let bh = (b * sc).max(16.0);
+            let bx = 180.0 + (480.0 - bw) * 0.5;
+            p.push_str(&format!(
+                "0.75 0.8 0.85 RG 0.8 w 28 {cy:.1} 786 108 re S\n\
+                 BT 0.08 0.12 0.2 rg /F2 9 Tf 1 0 0 1 36 {:.1} Tm ({} [{}] {} | QTY: {} | {} | L={} x b={} x a={} mm | {:.2} kg) Tj ET\n\
+                 0.99 0.95 0.80 rg 0.08 0.12 0.2 RG 1.1 w {bx:.1} {:.1} {bw:.1} {bh:.1} re B\n\
+                 BT 0.58 0.25 0.05 rg /F2 8 Tf 1 0 0 1 36 {:.1} Tm (L: {}) Tj ET\n\
+                 BT 0.58 0.25 0.05 rg /F2 8 Tf 1 0 0 1 {:.1} {:.1} Tm (R: {}) Tj ET\n",
+                cy + 92.0, pdf_esc(&g.part_id), pdf_esc(&g.handedness), pdf_esc(&g.name), g.qty,
+                pdf_esc(&g.material), fmt1(g.cut_l), fmt1(g.width_b), fmt1(g.thick_a), g.unit_wt_kg,
+                cy + 30.0, cy + 36.0, pdf_esc(&g.left_summary), bx + bw + 12.0, cy + 36.0, pdf_esc(&g.right_summary)
+            ));
+            cy -= 122.0;
+        }
+        pages.push(p);
+    }
+
+    assemble_pdf(&pages)
+}
+
+fn build_po_pdf(bars: &[BarPlan], project: &str, currency: &str) -> Vec<u8> {
+    let mut agg: BTreeMap<(String, i32, i32, i32), (usize, f64, f64)> = BTreeMap::new();
+    for b in bars {
+        let k = (b.material.clone(), (b.width_b * 10.0) as i32, (b.thick_a * 10.0) as i32, b.stock_len);
+        let e = agg.entry(k).or_insert((0, 0.0, 0.0));
+        e.0 += 1; e.1 += b.bar_wt_kg; e.2 += b.bar_cost;
+    }
+    let mut p = format!(
+        "0.06 0.09 0.16 rg 0 545 842 50 re f\n\
+         BT 1 1 1 rg /F2 14 Tf 1 0 0 1 28 570 Tm (SUPPLIER PURCHASE ORDER - {}) Tj ET\n\
+         BT 0.8 0.85 0.9 rg /F1 9 Tf 1 0 0 1 28 555 Tm (Raw Stock Order Only - No Workshop Drawings) Tj ET\n\
+         0.12 0.23 0.37 rg 28 505 786 18 re f BT 1 1 1 rg /F2 8.5 Tf 1 0 0 1 36 511 Tm (Material           Section (b x a mm)   Stock Length (mm)   Qty Bars   Total Linear (m)   Total Weight (kg)   Est Cost ({})) Tj ET\n",
+        pdf_esc(project), pdf_esc(currency)
+    );
+    let mut y = 485.0;
+    for ((mat, wb10, ta10, slen), (qty, wt, cost)) in agg {
+        let row = format!(
+            "{:<18} {:<20} {:<19} {:<10} {:<18.2} {:<19.2} {:.2}",
+            mat, format!("{} x {}", fmt1(wb10 as f64 / 10.0), fmt1(ta10 as f64 / 10.0)),
+            slen, qty, (slen as f64 * qty as f64) / 1000.0, wt, cost
+        );
+        p.push_str(&format!("BT 0.1 0.14 0.2 rg /F1 8.5 Tf 1 0 0 1 36 {y:.1} Tm ({}) Tj ET\n", pdf_esc(&row)));
+        y -= 18.0;
+    }
+    assemble_pdf(&[p])
+}
+
+// Pure-Rust minimal Store-mode ZIP builder for OpenXML .xlsx workbook
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &b in data {
@@ -1036,11 +1353,10 @@ fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let c = crc32(data);
         let len = data.len() as u32;
         let nb = name.as_bytes();
-        // Local file header
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
         out.extend_from_slice(&20u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // Store
+        out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&c.to_le_bytes());
@@ -1050,7 +1366,7 @@ fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(nb);
         out.extend_from_slice(data);
-        // Central directory header
+
         central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
         central.extend_from_slice(&20u16.to_le_bytes());
         central.extend_from_slice(&20u16.to_le_bytes());
@@ -1118,8 +1434,7 @@ fn build_xlsx(groups: &[BeamGroup], bars: &[BarPlan], project: &str, currency: &
              <c r=\"L{r}\" t=\"inlineStr\"><is><t>{}</t></is></c>\
              <c r=\"M{r}\"><v>{:.3}</v></c>\
              <c r=\"N{r}\"><f>C{r}*M{r}</f><v>{:.3}</v></c>\
-             <c r=\"O{r}\"><v>{:.2}</v></c>\
-             </row>",
+             <c r=\"O{r}\"><v>{:.2}</v></c></row>",
             xml_esc(&g.part_id), xml_esc(&g.name), g.qty, xml_esc(&g.handedness),
             xml_esc(&g.material), xml_esc(&g.profile), g.cut_l, g.width_b, g.thick_a,
             xml_esc(&g.left_summary), xml_esc(&g.right_summary), xml_esc(&g.partial_status),
@@ -1186,6 +1501,33 @@ fn build_xlsx(groups: &[BeamGroup], bars: &[BarPlan], project: &str, currency: &
     ])
 }
 
+fn build_snapshot_json(groups: &[BeamGroup], project: &str) -> String {
+    let items: Vec<Value> = groups.iter().map(|g| json!({
+        "part_id": g.part_id,
+        "part_name": g.name,
+        "qty": g.qty,
+        "handedness": g.handedness,
+        "material": g.material,
+        "profile_label": g.profile,
+        "net_length_mm": g.net_l,
+        "cut_length_mm": g.cut_l,
+        "width_b_mm": g.width_b,
+        "thickness_a_mm": g.thick_a,
+        "left_end_summary": g.left_summary,
+        "right_end_summary": g.right_summary,
+        "partial_status": g.partial_status,
+        "unit_weight_kg": (g.unit_wt_kg * 1000.0).round() / 1000.0,
+        "total_weight_kg": (g.total_wt_kg * 1000.0).round() / 1000.0,
+        "cog_x_mm": (g.cog_x * 10.0).round() / 10.0,
+    })).collect();
+    serde_json::to_string_pretty(&json!({
+        "schema_version": "2.2",
+        "project_name": project,
+        "cad_source": "solidcraft",
+        "groups": items,
+    })).unwrap_or_else(|_| "{}".into())
+}
+
 // ---------------------------------------------------------------------------
 // Docked Panel Refresh + WIT Exports
 // ---------------------------------------------------------------------------
@@ -1227,8 +1569,16 @@ impl exports::craft::plugin::entry::Guest for Plugin {
         let opts = RunOpts::from_params(&p);
 
         match entry.as_str() {
+            "open-export" => {
+                forms::open("run-bom", "{}")?;
+                Ok(json!({"opened": "run-bom"}).to_string())
+            }
+            "open-flatten" => {
+                forms::open("flatten-beams", "{}")?;
+                Ok(json!({"opened": "flatten-beams"}).to_string())
+            }
             "analyze" | "refresh" => {
-                let (groups, bars) = analyze_design(&opts)?;
+                let (groups, bars, _) = analyze_design(&opts)?;
                 update_panel(&groups, entry == "analyze")?;
                 let tot_qty: usize = groups.iter().map(|g| g.qty).sum();
                 let tot_wt: f64 = groups.iter().map(|g| g.total_wt_kg).sum();
@@ -1243,27 +1593,79 @@ impl exports::craft::plugin::entry::Guest for Plugin {
                     "total_surface_area_m2": (tot_area * 1000.0).round() / 1000.0,
                 }).to_string())
             }
-            "export-bom" => {
-                let (groups, bars) = analyze_design(&opts)?;
+            "flatten-beams" => {
+                let (groups, _, min_y) = analyze_design(&opts)?;
                 if groups.is_empty() {
-                    return Err(PluginError::Unsupported("No closed solid bodies found in the open design.".into()));
+                    return Err(PluginError::Unsupported("No closed solid beams found to flatten.".into()));
                 }
+                let created = flatten_beams_in_3d(&groups, min_y, &opts)?;
                 update_panel(&groups, true)?;
+                Ok(json!({
+                    "flattened_bodies": created,
+                    "count": created.len(),
+                    "unique_beams": groups.len(),
+                }).to_string())
+            }
+            "run-bom" => {
+                let (groups, bars, min_y) = analyze_design(&opts)?;
+                if groups.is_empty() {
+                    return Err(PluginError::Unsupported("No closed solid beams found in the open design.".into()));
+                }
+
+                // 1. Optional 3D Flat Horizontal Layout + XY Sketch Callouts
+                let mut flattened_bodies = Vec::new();
+                if opts.create_flat_layout {
+                    flattened_bodies = flatten_beams_in_3d(&groups, min_y, &opts)?;
+                }
+
+                // 2. Refresh Docked Smart Beam BOM Table
+                update_panel(&groups, true)?;
+
+                // 3. Multi-Format Export Suite (all toggles match Fusion 360 dialog!)
                 let pref = safe_prefix(&opts.project_name);
+                let mut written = Vec::new();
 
-                let csv_name = format!("{pref}_Cut_List.csv");
-                let xlsx_name = format!("{pref}_BOM_Workbook.xlsx");
-                let svg_name = format!("{pref}_Workshop_CutSheet.svg");
-                let map_name = format!("{pref}_1D_Cutting_Map.svg");
-                let po_name = format!("{pref}_Supplier_PO.csv");
-                let dxf_name = format!("{pref}_CNC_Profiles_1to1.dxf");
-
-                files::write_file("exports", &csv_name, build_cut_list_csv(&groups, &opts.currency).as_bytes())?;
-                files::write_file("exports", &xlsx_name, &build_xlsx(&groups, &bars, &opts.project_name, &opts.currency))?;
-                files::write_file("exports", &svg_name, build_cutsheet_svg(&groups, &opts.project_name).as_bytes())?;
-                files::write_file("exports", &map_name, build_nesting_svg(&bars, &opts.project_name).as_bytes())?;
-                files::write_file("exports", &po_name, build_supplier_po_csv(&bars, &opts.project_name, &opts.currency).as_bytes())?;
-                files::write_file("exports", &dxf_name, build_dxf(&groups).as_bytes())?;
+                if opts.export_csv {
+                    let f = format!("{pref}_Cut_List.csv");
+                    files::write_file("exports", &f, build_cut_list_csv(&groups, &opts.currency).as_bytes())?;
+                    written.push(f);
+                }
+                if opts.export_xlsx {
+                    let f = format!("{pref}_BOM_Workbook.xlsx");
+                    files::write_file("exports", &f, &build_xlsx(&groups, &bars, &opts.project_name, &opts.currency))?;
+                    written.push(f);
+                }
+                if opts.export_pdf {
+                    let f = format!("{pref}_Workshop_Shop_Packet.pdf");
+                    files::write_file("exports", &f, &build_shop_packet_pdf(&groups, &bars, &opts.project_name, &opts.currency))?;
+                    written.push(f);
+                }
+                if opts.export_svg {
+                    let f1 = format!("{pref}_Workshop_CutSheet.svg");
+                    files::write_file("exports", &f1, build_cutsheet_svg(&groups, &opts.project_name).as_bytes())?;
+                    written.push(f1);
+                    let f2 = format!("{pref}_1D_Cutting_Map.svg");
+                    files::write_file("exports", &f2, build_nesting_svg(&bars, &opts.project_name).as_bytes())?;
+                    written.push(f2);
+                }
+                if opts.export_po {
+                    let f1 = format!("{pref}_Supplier_PO.csv");
+                    files::write_file("exports", &f1, build_supplier_po_csv(&bars, &opts.project_name, &opts.currency).as_bytes())?;
+                    written.push(f1);
+                    let f2 = format!("{pref}_Supplier_PO.pdf");
+                    files::write_file("exports", &f2, &build_po_pdf(&bars, &opts.project_name, &opts.currency))?;
+                    written.push(f2);
+                }
+                if opts.export_dxf {
+                    let f = format!("{pref}_CNC_Profiles_1to1.dxf");
+                    files::write_file("exports", &f, build_dxf(&groups, opts.layout_spacing_mm).as_bytes())?;
+                    written.push(f);
+                }
+                if opts.export_snapshot_json {
+                    let f = format!("{pref}_snapshot.json");
+                    files::write_file("exports", &f, build_snapshot_json(&groups, &opts.project_name).as_bytes())?;
+                    written.push(f);
+                }
 
                 let tot_qty: usize = groups.iter().map(|g| g.qty).sum();
                 let tot_wt: f64 = groups.iter().map(|g| g.total_wt_kg).sum();
@@ -1272,7 +1674,8 @@ impl exports::craft::plugin::entry::Guest for Plugin {
                     "total_beams": tot_qty,
                     "stock_bars": bars.len(),
                     "total_weight_kg": (tot_wt * 100.0).round() / 100.0,
-                    "files": [csv_name, xlsx_name, svg_name, map_name, po_name, dxf_name],
+                    "flattened_bodies": flattened_bodies,
+                    "files": written,
                 }).to_string())
             }
             _ => Err(invalid("entry", format!("unknown entry `{entry}`"))),
@@ -1305,7 +1708,13 @@ impl exports::craft::plugin::ui_provider::Guest for Plugin {
         };
         let nodes = vec![
             Node { widget: Widget::Group(vec![1, 2]) },
-            Node { widget: Widget::Toolbar(vec![ButtonSpec { label: "Refresh BOM".into(), icon: None, entry: "refresh".into() }]) },
+            Node {
+                widget: Widget::Toolbar(vec![
+                    ButtonSpec { label: "Refresh BOM".into(), icon: None, entry: "refresh".into() },
+                    ButtonSpec { label: "Flatten Beams (3D)...".into(), icon: None, entry: "open-flatten".into() },
+                    ButtonSpec { label: "Flatten & Export All (Excel/PDF/SVG/DXF)...".into(), icon: None, entry: "open-export".into() },
+                ]),
+            },
             Node { widget: Widget::Table(table) },
         ];
         let panel = PanelSpec {

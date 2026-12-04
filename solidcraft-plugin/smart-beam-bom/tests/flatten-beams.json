@@ -1,0 +1,21 @@
+{
+  "entry": "flatten-beams",
+  "design": "test_beam.sc",
+  "params": {
+    "layout_unique_only": true,
+    "add_sketch_callouts": true,
+    "layout_spacing_mm": 120.0,
+    "default_material": "Pine"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "count": 1,
+        "unique_beams": 1
+      }
+    },
+    "model": {
+      "body_count": 2
+    }
+  }
+}
