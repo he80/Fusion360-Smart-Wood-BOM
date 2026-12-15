@@ -1,0 +1,13 @@
+{
+  "entry": "clear-flat",
+  "design": "test_beam.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "removed_bodies": 0,
+        "sketch_removed": false
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "entry": "diff-revision",
+  "design": "test_beam.sc",
+  "params": {
+    "snapshot_file": "BeamProject_snapshot.json",
+    "default_material": "Pine"
+  },
+  "grants": {
+    "folders": [
+      {"name": "exports", "read": true, "write": true, "from": "prior_exports"}
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "added": 0,
+        "modified": 1,
+        "removed": 0
+      }
+    }
+  }
+}

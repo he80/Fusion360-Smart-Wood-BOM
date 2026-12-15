@@ -44,7 +44,7 @@ def run_1d_stock_nesting(groups: List[BeamGroup], config: BOMConfig) -> NestingS
         spec = config.resolve_material(mat)
         kerf = spec.saw_kerf_mm if spec.saw_kerf_mm >= 0 else config.default_saw_kerf_mm
         trim = max(0.0, config.end_trim_allowance_mm)
-        std_lengths = sorted(spec.stock_lengths_mm) if spec.stock_lengths_mm else [6000]
+        std_lengths = config.get_stock_lengths_for(spec)
         max_stock = std_lengths[-1]
 
         # Estimate linear density (kg/mm) & cross-section area (m^2) from actual B-Rep fill factor

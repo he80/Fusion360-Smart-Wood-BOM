@@ -2,11 +2,11 @@
 ![GitHub repo size](https://img.shields.io/github/repo-size/he80/Fusion360-Smart-Wood-BOM?style=for-the-badge&color=blue)
 ![GitHub views](https://komarev.com/ghpvc/?username=he80-Fusion360-Smart-Wood-BOM&label=Views&color=orange&style=for-the-badge)
 
-# Smart Beam BOM, Weight/CoG Estimator & Shop-Drawing Generator (v2.2)
+# Smart Beam BOM Workbench, Weight/CoG Estimator & Shop-Drawing Generator (v2.3)
 
-A unified, CAD-agnostic **Beam Cut-List, Weight/CoG & Cost Estimator, 3D Flat Horizontal Layout Generator, 1D Stock Nesting Optimizer, and Shop-Drawing Packet Suite** for outdoor furniture and structural fabrication (**wood, steel, and aluminum**).
+A unified, CAD-agnostic **Beam Cut-List, Weight/CoG & Cost Estimator, 3D Flat Horizontal Layout Generator, 1D Linear & 2D Sheet Nesting Optimizer, and Shop-Drawing Packet Suite** for outdoor furniture and structural fabrication (**wood, steel, and aluminum — Metric & Imperial**).
 
-Supports **Autodesk Fusion 360** (Python Add-In) and **SolidCraft** (native WebAssembly Plugin + CLI / STEP B-Rep bridge) with full feature parity across both CAD platforms.
+Ships with a **dedicated `SMART BEAM` Ribbon Tab** in **Autodesk Fusion 360** and a **native `Smart Beam BOM` Workbench / Workspace with custom ribbon** in **SolidCraft**!
 
 <p align="center">
   <img src="assets/demo.gif" alt="Smart Beam BOM v2.0 Animated Demo" width="100%" />
@@ -87,13 +87,17 @@ irm https://raw.githubusercontent.com/he80/Fusion360-Smart-Wood-BOM/main/install
 ```
 It downloads the latest release, preserves any saved settings, and installs directly into Fusion 360's Add-Ins folder.
 
-### Option B: 1-Click Installer from Source ZIP (Windows & Mac)
-1. Download **Source code (zip)** from the [Releases page](https://github.com/he80/Fusion360-Smart-Wood-BOM/releases).
+### Option B: 1-Click Installer from Release ZIP (Windows & Mac)
+1. Download the unified release `.zip` (`smart-beam-bom-2.3.0.zip`) from the [Releases page](https://github.com/he80/Fusion360-Smart-Wood-BOM/releases) *(contains both the Fusion 360 installer and SolidCraft plugin)*.
 2. Unzip it and double-click:
    - **Windows:** `Install_Windows.bat` *(to remove later, run `Uninstall_Windows.bat`)*
    - **Mac:** `Install_Mac.command`
 3. Open (or restart) **Autodesk Fusion 360** -> **Utilities -> Scripts and Add-Ins -> Add-Ins -> SmartWoodBOM -> Run** (check **Run on Startup**).
-4. Click **Smart Beam BOM & Drawings** on the **Utilities** toolbar.
+4. Switch to the brand-new **`SMART BEAM`** top-level Ribbon Tab right beside `SOLID / SURFACE / SHEET METAL / UTILITIES`:
+   - **BOM & EXPORT:** *Smart Beam BOM & Drawings* (full dialog) & *Quick Export (Saved Settings)*
+   - **FLAT LAYOUT:** *Flatten Beams (3D Layout)* (with optional color-coding by Material or Cut Length)
+   - **REVISION DIFF:** *Revision Delta Check* (compare against prior `snapshot.json`)
+   - **TOOLS & UPDATES:** *Units, Stock & Pricing* (Metric/Imperial, custom supplier stock lengths, 2D sheet nesting) & *Check for Updates*
    - **Tip:** Select any **assembly** or **sub-assembly** and all nested child components & bodies are included automatically — or leave the selection empty to process the entire visible design!
 
 ### Option C: Manual Fusion 360 Install
@@ -103,20 +107,20 @@ Copy the unzipped folder (renamed to `SmartWoodBOM`) to:
 
 ---
 
-### SolidCraft Desktop — Native 1-Click Install from GitHub URL! (v2.2 Full Fusion Parity)
-This repository ships a native, sandboxed **WebAssembly (`craft:plugin@0.2.0`) SolidCraft plugin** with full Autodesk Fusion option parity, **3D Flat Horizontal Beam Layout + XY Sketch Callouts**, a live docked **Smart Beam BOM** panel with one-click toolbar actions, and automatic update checks:
+### SolidCraft Desktop — Native `Smart Beam BOM` Workbench (1-Click Install from GitHub URL!)
+This repository ships a native, sandboxed **WebAssembly (`craft:plugin@0.2.0`) SolidCraft Workbench** with its own **Workspace Switcher entry (`Smart Beam BOM`)**, a **special multi-group Ribbon (`Beam BOM`: Analyze / Flat Layout / Export Suite)**, a live docked **Smart Beam BOM** table panel, full Fusion 360 engine parity (including Holes/Fasteners, QR Cut Tags, Metric/Imperial, Custom Stock Lengths, 2D Sheet Nesting, and Revision Diff), and automatic update checks:
 
 1. Open **SolidCraft** -> **Preferences > Plugins** (or **File > Plugins…**).
 2. Click **Install from URL…** and paste:
    ```text
    https://github.com/he80/Fusion360-Smart-Wood-BOM
    ```
-   *(Already installed v2.1.0? Click **Check for updates** -> **Update to 2.2.0** in **Preferences > Plugins**!)*
-3. Click **Review package**, choose your preferred **`exports`** folder for Excel/PDF/SVG/DXF/CSV outputs, and click **Install** (no restart needed!).
-4. Run from **either** the **Smart Beam BOM** docked panel toolbar **or** **Model tab -> Plugins -> Smart Beam BOM**:
-   - **Flatten & Export All (`run-bom`)** — Full Fusion-parity dialog (Project Name, 3D Flat Horizontal Layout + Sketch Callouts, Unique vs. All instances, Aspect-Ratio filter, Rough vs. Net length + allowance, Smart Snap increment, Saw Stop-Block Sort, Material/Currency/Kerf/Price overrides, and individual toggles for `.xlsx`, `.csv`, multi-page Workshop Shop Packet `.pdf`, `.svg` Cut-Sheet & 1D Map, Supplier PO `.csv` & `.pdf`, 1:1 CNC `.dxf`, and Revision `.json` snapshot).
-   - **Flatten Beams (3D) (`flatten-beams`)** — Copies every beam flat onto the XY plane (`Z = 0`) with its widest face `b` flat and longest side `L` horizontal along `+X`, stacked neatly below your assembly with XY sketch labels and side-specific Left/Right end angle & radius callouts (`partial` flagged).
-   - **Analyze (`analyze` / `Refresh BOM`)** — Populates the live docked **Smart Beam BOM** table (Part ID, Qty, LH/RH, Material, Length, `b x a`, Left/Right Ends, Partial?, Unit kg).
+   *(Already installed v2.1/v2.2? Click **Check for updates** -> **Update to 2.3.0** in **Preferences > Plugins**!)*
+3. Click **Review package**, choose your preferred **`exports`** folder (Read + Write for Revision Diff & Exports), and click **Install** (no restart needed for commands; restart once after updating to see the new Workspace!).
+4. Open the **Workspace Switcher** (top-left, next to **Design / Render**) and select **`Smart Beam BOM`** to enter your dedicated workbench with its custom **`Beam BOM`** ribbon and auto-docked table:
+   - **Analyze:** `Analyze` (live BOM table), `Refresh`, `Revision Diff` (compares against prior `*_snapshot.json` in `exports/`)
+   - **Flat Layout:** `Flatten Beams (3D)` (lays beams flat on XY at `Z=0` + sketch callouts with `partial` flags), `Clear Flat Layout` (1-click removes `FLAT_*` bodies & callout sketch)
+   - **Export Suite:** `Flatten & Export All` (full 30-option dialog: Metric/Imperial, Custom Stock Lengths, 2D Sheet Nesting, Excel `.xlsx` with 4 tabs including Fastener Schedule & Sheet Nesting, `.csv`, `.pdf` Shop Packet, `.svg` Cut-Sheet / 1D Map / 2D Sheet Map / QR Cut Tags, Supplier PO `.csv` & `.pdf`, 1:1 CNC `.dxf`, and Revision `.json` snapshot)
 
 *(You can also drag-and-drop any `.sc` or `.step` file onto `Run_SolidCraft_BOM.bat`, or run `python cli.py path/to/assembly.sc` for the Python CLI pipeline.)*
 

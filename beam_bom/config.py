@@ -163,7 +163,9 @@ class BOMConfig:
     project_name: str = "BeamProject"
     output_base_dir: str = ""
     currency: str = "NIS"
+    unit_system: str = "metric"              # "metric" (mm/kg/m) or "imperial" (in/lb/ft)
     prior_snapshot_path: str = ""
+    auto_open_output_folder: bool = True
 
     # Beam classification & dimensions
     filter_beams_only: bool = False
@@ -180,11 +182,19 @@ class BOMConfig:
     end_trim_allowance_mm: float = 0.0
     min_reusable_offcut_mm: float = 300.0
     saw_stop_block_sort: bool = False        # Order beams by identical length & angle for batch saw cuts
+    custom_stock_lengths_str: str = ""       # Optional override e.g. "2400, 3000, 4200, 4800" or "8ft, 10ft, 12ft"
+
+    # 2D Sheet goods nesting (plywood/MDF/wide panels)
+    enable_sheet_nesting: bool = True
+    sheet_length_mm: float = 2440.0
+    sheet_width_mm: float = 1220.0
+    sheet_respect_grain: bool = True
 
     # Workshop & Fusion layout settings
     create_fusion_flat_layout: bool = True
     layout_unique_only: bool = True          # True = one representative per unique beam (with Qty label)
     layout_spacing_mm: float = 120.0         # Vertical gap between stacked beams
+    color_code_flat_layout: str = "material" # "none", "material", or "length"
     heavy_beam_cog_threshold_kg: float = 25.0
     include_hidden_bodies: bool = False
 
@@ -216,6 +226,21 @@ class BOMConfig:
                 if kw in lower and mapped in self.materials:
                     return self.materials[mapped]
         return self.materials.get(self.default_material_name, DEFAULT_MATERIALS["Pine"])
+
+    def get_stock_lengths_for(self, spec: MaterialSpec) -> List[int]:
+        """Return effective sorted stock lengths in mm (custom override -> imperial defaults -> material defaults)."""
+        from .units import is_imperial, parse_stock_lengths_mm
+
+        custom = parse_stock_lengths_mm(self.custom_stock_lengths_str, self.unit_system)
+        if custom:
+            return custom
+        if is_imperial(self.unit_system):
+            if spec.category in ("steel", "aluminum"):
+                return [3048, 6096]  # 10ft, 20ft bars
+            if spec.name == "Plywood":
+                return [2438]        # 8ft sheet
+            return [2438, 3048, 3658, 4267, 4877]  # 8ft, 10ft, 12ft, 14ft, 16ft boards
+        return sorted(spec.stock_lengths_mm) if spec.stock_lengths_mm else [6000]
 
     def get_output_root(self) -> str:
         if self.output_base_dir:

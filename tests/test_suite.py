@@ -487,6 +487,44 @@ class TestSmartBeamBOM(unittest.TestCase):
         found_all = collect_target_bodies(design, include_hidden=True, selected_entities=[occ_frame])
         self.assertEqual(len(found_all), 4)
 
+    def test_imperial_units_custom_stock_and_2d_sheet_nesting(self) -> None:
+        """Verify Imperial fractional inches, custom stock lengths, and 2D Guillotine sheet nesting."""
+        from beam_bom.units import format_fractional_inches, parse_stock_lengths_mm
+
+        self.assertEqual(format_fractional_inches(1206.5), '47-1/2"')
+        self.assertEqual(parse_stock_lengths_mm("8ft, 10ft, 12ft", "imperial"), [2438, 3048, 3658])
+        self.assertEqual(parse_stock_lengths_mm("2400, 4200, 4800", "metric"), [2400, 4200, 4800])
+
+        # 2 plywood panels (1000 x 600 x 18mm) + 1 pine beam (2000 x 100 x 50mm)
+        p1 = _make_rect_beam("Top_Panel (1)", 1000.0, 600.0, 18.0, material="Plywood")
+        p2 = _make_rect_beam("Top_Panel (2)", 1000.0, 600.0, 18.0, material="Plywood")
+        b1 = _make_rect_beam("Rail_Beam", 2000.0, 100.0, 50.0, material="Pine")
+
+        with tempfile.TemporaryDirectory(prefix="bom_v23_") as tmpdir:
+            cfg = BOMConfig(
+                project_name="CabinetBench",
+                unit_system="imperial",
+                custom_stock_lengths_str="8ft, 12ft",
+                enable_sheet_nesting=True,
+            )
+            res = run_pipeline([p1, p2, b1], cfg, export_to_disk=True, explicit_output_dir=tmpdir)
+            self.assertEqual(res.sheet_nesting.total_sheets, 1)
+            self.assertEqual(len(res.sheet_nesting.sheets[0].placements), 2)
+            self.assertIn("sheet_nesting_svg", res.exported_files)
+            self.assertTrue(os.path.isfile(res.exported_files["sheet_nesting_svg"]))
+            # Custom stock 8ft (2438mm) should be chosen for 2000mm beam
+            pine_bar = next(b for b in res.nesting.bars if b.material == "Pine")
+            self.assertEqual(pine_bar.stock_length_mm, 2438)
+            # Verify CSV uses Imperial headers (in / lb)
+            with open(res.exported_files["cut_list_csv"], encoding="utf-8-sig") as f:
+                csv_txt = f.read()
+            self.assertIn("Cut Length (in)", csv_txt)
+            self.assertIn("Unit Weight (lb)", csv_txt)
+            # Verify XLSX contains 7th tab 'Sheet Nesting (2D)'
+            with zipfile.ZipFile(res.exported_files["bom_xlsx"], "r") as zf:
+                wb_xml = zf.read("xl/workbook.xml").decode("utf-8")
+                self.assertIn("Sheet Nesting (2D)", wb_xml)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

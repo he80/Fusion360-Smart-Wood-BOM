@@ -28,6 +28,7 @@ cp "$SRC_DIR/cli.py" "$DEST_DIR/"
 [ -f "$SRC_DIR/README.md" ] && cp "$SRC_DIR/README.md" "$DEST_DIR/"
 [ -f "$SRC_DIR/LICENSE" ] && cp "$SRC_DIR/LICENSE" "$DEST_DIR/"
 cp -R "$SRC_DIR/beam_bom" "$DEST_DIR/beam_bom"
+[ -d "$SRC_DIR/resources" ] && cp -R "$SRC_DIR/resources" "$DEST_DIR/resources"
 
 find "$DEST_DIR" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 

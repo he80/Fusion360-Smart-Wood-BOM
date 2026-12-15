@@ -525,6 +525,47 @@ def export_xlsx_workbook(result: ProjectBOMResult, config: BOMConfig, filepath: 
             sr += 1
 
     sheets = [s_sum, s_cut, s_shop, s_end, s_fast, s_mat]
+
+    # Optional Tab 7: 2D Sheet Goods Nesting (when wide panels / plywood sheets exist)
+    if result.sheet_nesting and result.sheet_nesting.total_sheets > 0:
+        s_sh = _SheetBuilder("Sheet Nesting (2D)", freeze_row=3)
+        s_sh.add_row(
+            1,
+            [(1, f"2D SHEET GOODS NESTING — {result.project_name} ({result.sheet_nesting.total_sheets} sheet(s), Waste {result.sheet_nesting.overall_waste_pct:.1f}%)", 1, None)],
+            height=28,
+        )
+        s_sh.merge("A1:I1")
+        s_sh.add_row(
+            2,
+            [(1, f"Standard sheet: {result.sheet_nesting.sheet_length_mm:g} x {result.sheet_nesting.sheet_width_mm:g} mm (Guillotine panel cuts)", 2, None)],
+            height=20,
+        )
+        s_sh.merge("A2:I2")
+        sh_headers = [
+            "Sheet #", "Material", "Thickness (mm)", "Sheet L (mm)", "Sheet W (mm)",
+            "Parts Count", "Used Area (m2)", "Waste %", "Placed Parts (ID: L x W @ X,Y)",
+        ]
+        s_sh.add_row(3, [(i + 1, h, 3, None) for i, h in enumerate(sh_headers)], height=26)
+        shr = 4
+        for sp in result.sheet_nesting.sheets:
+            pdesc = "; ".join(
+                f"{p.part_id} ({p.length_mm:g}x{p.width_mm:g}{' [R]' if p.rotated else ''} @{p.x_mm:g},{p.y_mm:g})"
+                for p in sp.placements
+            )
+            s_sh.add_row(shr, [
+                (1, f"SHEET-{sp.sheet_index:02d}", 5, None),
+                (2, sp.material, 4, None),
+                (3, round(sp.thickness_a_mm, 1), 7, None),
+                (4, round(sp.sheet_length_mm, 1), 7, None),
+                (5, round(sp.sheet_width_mm, 1), 7, None),
+                (6, len(sp.placements), 6, None),
+                (7, round(sp.used_area_m2, 4), 9, None),
+                (8, round(sp.waste_pct, 1), 10, None),
+                (9, pdesc, 4, None),
+            ], height=20)
+            shr += 1
+        sheets.append(s_sh)
+
     _write_xlsx_package(sheets, filepath)
     return filepath
 

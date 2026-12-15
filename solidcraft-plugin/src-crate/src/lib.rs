@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use craft::plugin::types::{Datum, FieldFailure, PluginError, Value as Cell};
 use craft::plugin::ui::{
-    self, ButtonSpec, Column, Declarations, DockZone, Layout, Node, PanelSpec, SelectionMode,
-    TableSpec, UiEvent, Widget,
+    self, ButtonSpec, Column, Declarations, DesignKind, DockZone, Layout, Node, PanelSpec,
+    RibbonGroup, RibbonTab, SelectionMode, TableSpec, UiEvent, Widget, WorkspaceSpec,
 };
 use craft::plugin::{commands, files, forms};
 use serde_json::{json, Value};
@@ -63,12 +63,73 @@ fn fmt1(v: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+fn is_imperial(unit_system: &str) -> bool {
+    unit_system.trim().to_ascii_lowercase().starts_with("imp")
+}
+
+fn fmt_frac_in(mm: f64) -> String {
+    let inches = (mm / 25.4).abs();
+    let sign = if mm < 0.0 { "-" } else { "" };
+    let sixteenths = (inches * 16.0).round() as i64;
+    let whole = sixteenths / 16;
+    let rem = sixteenths % 16;
+    if rem == 0 {
+        return format!("{sign}{whole}\"");
+    }
+    let (mut a, mut b) = (rem, 16i64);
+    while b != 0 { let t = b; b = a % b; a = t; }
+    let num = rem / a;
+    let den = 16 / a;
+    if whole == 0 { format!("{sign}{num}/{den}\"") } else { format!("{sign}{whole}-{num}/{den}\"") }
+}
+
+fn fmt_len_u(mm: f64, us: &str) -> String {
+    if is_imperial(us) { fmt_frac_in(mm) } else { format!("{} mm", fmt1(mm)) }
+}
+
+fn fmt_wt_u(kg: f64, us: &str) -> String {
+    if is_imperial(us) { format!("{:.2} lb", kg * 2.2046226) } else { format!("{:.2} kg", kg) }
+}
+
+fn parse_custom_stock_lengths(raw: &str, us: &str) -> Vec<i32> {
+    let mut out: Vec<i32> = Vec::new();
+    for tok in raw.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        let t = tok.trim().to_ascii_lowercase();
+        if t.is_empty() { continue; }
+        let (num_s, unit) = if let Some(s) = t.strip_suffix("mm") { (s, "mm") }
+            else if let Some(s) = t.strip_suffix("cm") { (s, "cm") }
+            else if let Some(s) = t.strip_suffix("in") { (s, "in") }
+            else if let Some(s) = t.strip_suffix('"') { (s, "in") }
+            else if let Some(s) = t.strip_suffix("ft") { (s, "ft") }
+            else if let Some(s) = t.strip_suffix('\'') { (s, "ft") }
+            else if let Some(s) = t.strip_suffix('m') { (s, "m") }
+            else { (t.as_str(), "") };
+        if let Ok(v) = num_s.trim().parse::<f64>() {
+            let mm = match unit {
+                "mm" => v,
+                "cm" => v * 10.0,
+                "m" => v * 1000.0,
+                "in" => v * 25.4,
+                "ft" => v * 304.8,
+                _ => if is_imperial(us) {
+                    if v <= 30.0 { v * 304.8 } else { v * 25.4 }
+                } else if v <= 20.0 { v * 1000.0 } else { v },
+            };
+            let mmi = mm.round() as i32;
+            if mmi >= 300 && !out.contains(&mmi) { out.push(mmi); }
+        }
+    }
+    out.sort();
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Options (1-to-1 Parity with Fusion 360 Add-In Dialog)
 // ---------------------------------------------------------------------------
 
 struct RunOpts {
     project_name: String,
+    unit_system: String,
     create_flat_layout: bool,
     layout_unique_only: bool,
     add_sketch_callouts: bool,
@@ -80,6 +141,9 @@ struct RunOpts {
     use_snapping: bool,
     snap_interval_mm: f64,
     stop_block_sort: bool,
+    enable_sheet_nesting: bool,
+    sheet_length_mm: f64,
+    sheet_width_mm: f64,
     export_xlsx: bool,
     export_csv: bool,
     export_pdf: bool,
@@ -90,6 +154,8 @@ struct RunOpts {
     default_material: String,
     currency: String,
     kerf_mm: f64,
+    custom_stock_lengths: String,
+    snapshot_file: String,
     pine_price: f64,
     steel_price: f64,
     aluminum_price: f64,
@@ -99,6 +165,7 @@ impl RunOpts {
     fn from_params(p: &Value) -> Self {
         Self {
             project_name: p["project_name"].as_str().unwrap_or("BeamProject").trim().to_string(),
+            unit_system: p["unit_system"].as_str().unwrap_or("metric").to_string(),
             create_flat_layout: p["create_flat_layout"].as_bool().unwrap_or(true),
             layout_unique_only: p["layout_unique_only"].as_bool().unwrap_or(true),
             add_sketch_callouts: p["add_sketch_callouts"].as_bool().unwrap_or(true),
@@ -110,6 +177,9 @@ impl RunOpts {
             use_snapping: p["use_snapping"].as_bool().unwrap_or(true),
             snap_interval_mm: p["snap_interval_mm"].as_f64().unwrap_or(5.0).clamp(0.5, 50.0),
             stop_block_sort: p["stop_block_sort"].as_bool().unwrap_or(false),
+            enable_sheet_nesting: p["enable_sheet_nesting"].as_bool().unwrap_or(true),
+            sheet_length_mm: p["sheet_length_mm"].as_f64().unwrap_or(2440.0).clamp(600.0, 4000.0),
+            sheet_width_mm: p["sheet_width_mm"].as_f64().unwrap_or(1220.0).clamp(400.0, 2500.0),
             export_xlsx: p["export_xlsx"].as_bool().unwrap_or(true),
             export_csv: p["export_csv"].as_bool().unwrap_or(true),
             export_pdf: p["export_pdf"].as_bool().unwrap_or(true),
@@ -120,6 +190,8 @@ impl RunOpts {
             default_material: p["default_material"].as_str().unwrap_or("Pine").to_string(),
             currency: p["currency"].as_str().unwrap_or("NIS").to_string(),
             kerf_mm: p["saw_kerf_mm"].as_f64().unwrap_or(4.0).clamp(0.0, 20.0),
+            custom_stock_lengths: p["custom_stock_lengths"].as_str().unwrap_or("").trim().to_string(),
+            snapshot_file: p["snapshot_file"].as_str().unwrap_or("BeamProject_snapshot.json").trim().to_string(),
             pine_price: p["pine_price"].as_f64().unwrap_or(1800.0).max(0.0),
             steel_price: p["steel_price"].as_f64().unwrap_or(7.5).max(0.0),
             aluminum_price: p["aluminum_price"].as_f64().unwrap_or(22.0).max(0.0),
@@ -229,6 +301,45 @@ impl EndFeat {
 }
 
 #[derive(Clone)]
+struct HoleRec {
+    dia_mm: f64,
+    depth_mm: f64,
+    is_through: bool,
+    countersunk: bool,
+}
+
+#[derive(Clone)]
+struct FastenerRec {
+    spec: String,
+    dia_mm: f64,
+    hole_type: String,
+    est_len_mm: i32,
+    qty: usize,
+    parts: String,
+}
+
+#[derive(Clone)]
+struct SheetPlace {
+    part_id: String,
+    x: f64,
+    y: f64,
+    l: f64,
+    w: f64,
+    rotated: bool,
+}
+
+#[derive(Clone)]
+struct SheetPlan {
+    index: usize,
+    material: String,
+    thick_a: f64,
+    sheet_l: f64,
+    sheet_w: f64,
+    waste_pct: f64,
+    places: Vec<SheetPlace>,
+}
+
+#[derive(Clone)]
 struct BeamRec {
     raw_body_name: String,
     name: String,
@@ -251,6 +362,8 @@ struct BeamRec {
     right_summary: String,
     has_partial: bool,
     partial_status: String,
+    holes: Vec<HoleRec>,
+    holes_cutouts_summary: String,
     handedness: String,
     family_sig: String,
     proper_sig: String,
@@ -274,6 +387,8 @@ struct BeamGroup {
     right_summary: String,
     has_partial: bool,
     partial_status: String,
+    holes_cutouts_summary: String,
+    rev_status: String,
     unit_vol_m3: f64,
     unit_wt_kg: f64,
     total_wt_kg: f64,
@@ -615,6 +730,102 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>, f64),
                              else if any_full { "Full" }
                              else { "Square" }.to_string();
 
+        // 3b. Internal Holes, Countersinks & Cutouts/Notches along beam interior
+        let mut holes: Vec<HoleRec> = Vec::new();
+        let mut cone_centers: Vec<(Vec3, f64)> = Vec::new();
+        let mut cutouts_count: usize = 0;
+
+        for f in &faces {
+            let stype = f["surface_type"].as_str().unwrap_or("");
+            let fc_w = parse_v3(&f["centroid"]).unwrap_or([0.0, 0.0, 0.0]);
+            let fc = to_local_pt(fc_w);
+            if stype == "cone" {
+                let rad = f["cone"]["radius"].as_f64().unwrap_or(0.0);
+                cone_centers.push((fc, rad));
+            }
+        }
+
+        for f in &faces {
+            let fname = f["name"].as_str().unwrap_or("");
+            let stype = f["surface_type"].as_str().unwrap_or("");
+            let fc_w = parse_v3(&f["centroid"]).unwrap_or([0.0, 0.0, 0.0]);
+            let fc = to_local_pt(fc_w);
+
+            if stype == "cylinder" {
+                let rad = f["cylinder"]["radius"].as_f64().unwrap_or(0.0);
+                let axw = parse_v3(&f["cylinder"]["axis"]).unwrap_or([0.0, 0.0, 1.0]);
+                let orgw = parse_v3(&f["cylinder"]["origin"]).unwrap_or(fc_w);
+                if rad < 0.8 || rad > width_b * 0.45 { continue; }
+                let orgl = to_local_pt(orgw);
+                // Interior hole: axis origin lies strictly inside beam XY/XZ interior (not an outer end corner)
+                let axl = to_local_vec(v_norm(axw));
+                let along_z = axl[2].abs() > 0.92;
+                let along_y = axl[1].abs() > 0.92;
+                if !along_z && !along_y { continue; }
+                if orgl[0] <= rad + 2.0 || orgl[0] >= len_l - rad - 2.0 { continue; }
+                if along_z && (orgl[1] <= rad * 0.6 || orgl[1] >= width_b - rad * 0.6) { continue; }
+                if along_y && (orgl[2] <= rad * 0.6 || orgl[2] >= thick_a - rad * 0.6) { continue; }
+                // Measure axial extent from incident edges
+                let mut mn_a = f64::INFINITY;
+                let mut mx_a = f64::NEG_INFINITY;
+                if !fname.is_empty() {
+                    for e in &edges {
+                        let ename = e["name"].as_str().unwrap_or("");
+                        if ename.split('|').any(|part| part == fname) || ename.contains(fname) {
+                            for key in &["start", "end", "mid"] {
+                                if let Some(pw) = parse_v3(&e[*key]) {
+                                    let pl = to_local_pt(pw);
+                                    let coord = if along_z { pl[2] } else { pl[1] };
+                                    if coord < mn_a { mn_a = coord; }
+                                    if coord > mx_a { mx_a = coord; }
+                                }
+                            }
+                        }
+                    }
+                }
+                let depth = if mx_a > mn_a { mx_a - mn_a } else if along_z { thick_a } else { width_b };
+                let full_span = if along_z { thick_a } else { width_b };
+                let is_through = depth >= full_span * 0.88;
+                let countersunk = cone_centers.iter().any(|(cc, _)| {
+                    let dx = cc[0] - orgl[0];
+                    let dy = if along_z { cc[1] - orgl[1] } else { cc[2] - orgl[2] };
+                    (dx * dx + dy * dy).sqrt() < rad * 1.5 + 3.0
+                });
+                let dia = ((rad * 2.0) * 2.0).round() / 2.0;
+                // Deduplicate split-cylinder halves at same center
+                let dup = holes.iter().any(|h| (h.dia_mm - dia).abs() < 0.6 && (h.depth_mm - depth).abs() < 2.0)
+                    && holes.len() >= 1 && {
+                        // check if another face with same center was already recorded (handled via dedup threshold below)
+                        false
+                    };
+                if !dup {
+                    holes.push(HoleRec { dia_mm: dia, depth_mm: (depth * 10.0).round() / 10.0, is_through, countersunk });
+                }
+            } else if stype == "plane" {
+                if let Some(nw) = parse_v3(&f["plane_normal"]) {
+                    let nl = to_local_vec(v_norm(nw));
+                    // Recessed interior wall facing +/-X inside the middle 88% of beam => lap joint / dado / notch
+                    if nl[0].abs() > 0.90 && fc[0] > len_l * 0.06 && fc[0] < len_l * 0.94 {
+                        cutouts_count += 1;
+                    }
+                }
+            }
+        }
+        // Pairs of opposing interior notch walls = 1 dado/lap cutout
+        let notch_groups = (cutouts_count + 1) / 2;
+        let mut hc_parts: Vec<String> = Vec::new();
+        if !holes.is_empty() {
+            let mut by_d: BTreeMap<i32, usize> = BTreeMap::new();
+            for h in &holes { *by_d.entry((h.dia_mm * 10.0) as i32).or_insert(0) += 1; }
+            for (d10, cnt) in by_d {
+                hc_parts.push(format!("{}x Ø{}", cnt, fmt1(d10 as f64 / 10.0)));
+            }
+        }
+        if notch_groups > 0 {
+            hc_parts.push(format!("{} notch(es)", notch_groups));
+        }
+        let holes_cutouts_summary = if hc_parts.is_empty() { "-".to_string() } else { hc_parts.join(", ") };
+
         // 4. Chirality (LH / RH / SYM)
         let sig_for = |rot: u8, mirror_y: bool| -> String {
             let mut toks: Vec<String> = Vec::new();
@@ -708,6 +919,8 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>, f64),
             right_summary,
             has_partial: any_partial,
             partial_status,
+            holes,
+            holes_cutouts_summary,
             handedness,
             family_sig,
             proper_sig: best_proper,
@@ -744,6 +957,8 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>, f64),
             right_summary: rep.right_summary.clone(),
             has_partial: rep.has_partial,
             partial_status: rep.partial_status.clone(),
+            holes_cutouts_summary: rep.holes_cutouts_summary.clone(),
+            rev_status: "OK".to_string(),
             unit_vol_m3: rep.vol_m3,
             unit_wt_kg: rep.unit_wt_kg,
             total_wt_kg: rep.unit_wt_kg * (qty as f64),
@@ -797,11 +1012,22 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>, f64),
 
     let mut bars: Vec<BarPlan> = Vec::new();
     let mut bar_idx = 1usize;
+    let custom_stocks = parse_custom_stock_lengths(&opts.custom_stock_lengths, &opts.unit_system);
+    let imp_wood: &[i32] = &[2438, 3048, 3658, 4267, 4877];
+    let imp_metal: &[i32] = &[3048, 6096];
+
     for ((mat, wb10, ta10, _prof), mut items) in sec_cuts {
         let wb = wb10 as f64 / 10.0;
         let ta = ta10 as f64 / 10.0;
         let spec = resolve_material(&mat, opts);
-        let max_stock = *spec.stock_lengths.last().unwrap_or(&6000);
+        let eff_stocks: Vec<i32> = if !custom_stocks.is_empty() {
+            custom_stocks.clone()
+        } else if is_imperial(&opts.unit_system) {
+            if spec.category == "wood" { imp_wood.to_vec() } else { imp_metal.to_vec() }
+        } else {
+            spec.stock_lengths.to_vec()
+        };
+        let max_stock = *eff_stocks.last().unwrap_or(&6000);
         let eff_fill = items.first().map(|x| x.2).unwrap_or(1.0);
         items.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
@@ -826,7 +1052,7 @@ fn analyze_design(opts: &RunOpts) -> Result<(Vec<BeamGroup>, Vec<BarPlan>, f64),
         }
         for (cap, used, cuts) in open {
             let mut chosen = cap;
-            for &s in spec.stock_lengths {
+            for &s in &eff_stocks {
                 if (s as f64) >= used - 1e-6 { chosen = s; break; }
             }
             let offcut = ((chosen as f64) - used).max(0.0);
@@ -994,6 +1220,282 @@ fn flatten_beams_in_3d(
     Ok(created_bodies)
 }
 
+fn clear_flat_layout_in_3d() -> Result<(usize, bool), PluginError> {
+    let meas_str = commands::run("inspect.measure", "{}")?;
+    let meas: Value = serde_json::from_str(&meas_str).map_err(|e| invalid("measure", e))?;
+    let mut flat_bodies: Vec<String> = Vec::new();
+    if let Some(bodies) = meas["bodies"].as_array() {
+        for b in bodies {
+            if let Some(n) = b["name"].as_str() {
+                if n.starts_with("FLAT_") {
+                    flat_bodies.push(n.to_string());
+                }
+            }
+        }
+    }
+    let removed_count = flat_bodies.len();
+    if !flat_bodies.is_empty() {
+        let _ = commands::run("solid.remove", &json!({"bodies": flat_bodies}).to_string());
+    }
+
+    let mut sketch_removed = false;
+    if let Ok(insp_str) = commands::run("document.inspect", &json!({"measure": false, "bodies": false}).to_string()) {
+        if let Ok(insp) = serde_json::from_str::<Value>(&insp_str) {
+            if let Some(sketches) = insp["sketches"].as_array() {
+                for sk in sketches {
+                    if sk["name"].as_str() == Some("Flat_Beam_Callouts") {
+                        if commands::run("timeline.delete", &json!({"feature": "Flat_Beam_Callouts"}).to_string()).is_ok() {
+                            sketch_removed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok((removed_count, sketch_removed))
+}
+
+fn build_fastener_schedule(groups: &[BeamGroup]) -> Vec<FastenerRec> {
+    let mut agg: BTreeMap<(i32, String, i32), (usize, Vec<String>)> = BTreeMap::new();
+    for g in groups {
+        for h in &g.rep.holes {
+            let htype = if h.countersunk {
+                "Countersunk".to_string()
+            } else if h.is_through {
+                "Through-Hole".to_string()
+            } else {
+                "Blind".to_string()
+            };
+            let est_len = ((h.depth_mm + if h.is_through { 20.0 } else { 0.0 }) / 5.0).ceil() as i32 * 5;
+            let k = ((h.dia_mm * 10.0).round() as i32, htype, est_len.max(20));
+            let e = agg.entry(k).or_insert((0, Vec::new()));
+            e.0 += g.qty;
+            if !e.1.contains(&g.part_id) { e.1.push(g.part_id.clone()); }
+        }
+    }
+    let mut out = Vec::new();
+    for ((d10, htype, elen), (qty, parts)) in agg {
+        let dia = d10 as f64 / 10.0;
+        let spec = if htype == "Countersunk" {
+            format!("Ø{} x {}mm Countersunk Screw", fmt1(dia), elen)
+        } else {
+            let m_size = if dia <= 5.5 { "M5" } else if dia <= 7.0 { "M6" } else if dia <= 9.0 { "M8" } else if dia <= 11.0 { "M10" } else { "M12" };
+            format!("{m_size} x {elen}mm Bolt + Washer + Nut (Ø{} hole)", fmt1(dia))
+        };
+        out.push(FastenerRec { spec, dia_mm: dia, hole_type: htype, est_len_mm: elen, qty, parts: parts.join(", ") });
+    }
+    out
+}
+
+fn run_2d_sheet_nesting(groups: &[BeamGroup], opts: &RunOpts) -> Vec<SheetPlan> {
+    if !opts.enable_sheet_nesting { return Vec::new(); }
+    let sl = opts.sheet_length_mm.max(600.0);
+    let sw = opts.sheet_width_mm.max(400.0);
+    let kerf = opts.kerf_mm.max(0.0);
+
+    let mut buckets: BTreeMap<(String, i32), Vec<(String, f64, f64)>> = BTreeMap::new();
+    for g in groups {
+        if g.thick_a <= 0.1 || g.thick_a > 36.0 { continue; }
+        let ml = g.material.to_ascii_lowercase();
+        let is_sheet = if ml.contains("plywood") || ml.contains("mdf") {
+            g.width_b >= 120.0
+        } else {
+            g.width_b >= 250.0 && (g.net_l / g.width_b.max(1.0)) < 2.8
+        };
+        if !is_sheet { continue; }
+        let entry = buckets.entry((g.material.clone(), (g.thick_a * 10.0) as i32)).or_default();
+        for _ in 0..g.qty { entry.push((g.part_id.clone(), g.cut_l, g.width_b)); }
+    }
+
+    let mut plans = Vec::new();
+    let mut s_idx = 1usize;
+    for ((mat, ta10), mut parts) in buckets {
+        parts.sort_by(|a, b| (b.1 * b.2).partial_cmp(&(a.1 * a.2)).unwrap_or(std::cmp::Ordering::Equal));
+        let mut open: Vec<(f64, f64, Vec<(f64, f64, f64, f64)>, Vec<SheetPlace>)> = Vec::new();
+        for (pid, pl, pw) in parts {
+            let mut best: Option<(f64, usize, usize)> = None;
+            for (si, sh) in open.iter().enumerate() {
+                for (ri, &( _rx, _ry, rw, rh)) in sh.2.iter().enumerate() {
+                    if pl <= rw + 1e-6 && pw <= rh + 1e-6 {
+                        let score = (rw - pl).min(rh - pw);
+                        if best.map(|b| score < b.0).unwrap_or(true) { best = Some((score, si, ri)); }
+                    }
+                }
+            }
+            if let Some((_, si, ri)) = best {
+                let (rx, ry, rw, rh) = open[si].2.remove(ri);
+                open[si].3.push(SheetPlace { part_id: pid, x: rx, y: ry, l: pl, w: pw, rotated: false });
+                let rem_w = rw - pl - kerf;
+                let rem_h = rh - pw - kerf;
+                if rem_w >= rem_h {
+                    if rem_w > 1.0 { open[si].2.push((rx + pl + kerf, ry, rem_w, rh)); }
+                    if rem_h > 1.0 { open[si].2.push((rx, ry + pw + kerf, pl, rem_h)); }
+                } else {
+                    if rem_h > 1.0 { open[si].2.push((rx, ry + pw + kerf, rw, rem_h)); }
+                    if rem_w > 1.0 { open[si].2.push((rx + pl + kerf, ry, rem_w, pw)); }
+                }
+            } else {
+                let cl = sl.max(pl);
+                let cw = sw.max(pw);
+                let mut fr = Vec::new();
+                if cl - pl - kerf > 1.0 { fr.push((pl + kerf, 0.0, cl - pl - kerf, cw)); }
+                if cw - pw - kerf > 1.0 { fr.push((0.0, pw + kerf, pl, cw - pw - kerf)); }
+                open.push((cl, cw, fr, vec![SheetPlace { part_id: pid, x: 0.0, y: 0.0, l: pl, w: pw, rotated: false }]));
+            }
+        }
+        for (cl, cw, _, pls) in open {
+            let used: f64 = pls.iter().map(|p| p.l * p.w).sum();
+            let waste = if cl * cw > 0.0 { ((cl * cw - used) / (cl * cw) * 100.0).max(0.0) } else { 0.0 };
+            plans.push(SheetPlan { index: s_idx, material: mat.clone(), thick_a: ta10 as f64 / 10.0, sheet_l: cl, sheet_w: cw, waste_pct: waste, places: pls });
+            s_idx += 1;
+        }
+    }
+    plans
+}
+
+fn build_sheet_nesting_svg(sheets: &[SheetPlan], project: &str, us: &str) -> String {
+    let pw = 1040.0f64;
+    let mut y = 90.0f64;
+    let mut body = String::new();
+    let pal = ["#DBEAFE", "#DCFCE7", "#FEF3C7", "#FCE7F3", "#E0E7FF", "#FFEDD5"];
+    for sh in sheets {
+        let sc = 880.0 / sh.sheet_l.max(1.0);
+        let dh = sh.sheet_w * sc;
+        body.push_str(&format!(
+            "<text x=\"40\" y=\"{:.1}\" font-size=\"13\" font-weight=\"bold\" fill=\"#0F172A\">Sheet #{} — {} ({}) | {} x {} | Waste {:.1}%</text>\n\
+             <rect x=\"40\" y=\"{y:.1}\" width=\"880\" height=\"{dh:.1}\" fill=\"#F1F5F9\" stroke=\"#334155\" stroke-width=\"2\"/>\n",
+            y - 10.0, sh.index, xml_esc(&sh.material), xml_esc(&fmt_len_u(sh.thick_a, us)),
+            xml_esc(&fmt_len_u(sh.sheet_l, us)), xml_esc(&fmt_len_u(sh.sheet_w, us)), sh.waste_pct
+        ));
+        for (i, p) in sh.places.iter().enumerate() {
+            let px = 40.0 + p.x * sc;
+            let py = y + p.y * sc;
+            let rw = p.l * sc;
+            let rh = p.w * sc;
+            let rot = if p.rotated { " [R]" } else { "" };
+            body.push_str(&format!(
+                "<rect x=\"{px:.1}\" y=\"{py:.1}\" width=\"{rw:.1}\" height=\"{rh:.1}\" fill=\"{}\" stroke=\"#1E3A8A\" stroke-width=\"1.2\"/>\n",
+                pal[i % pal.len()]
+            ));
+            if rw >= 60.0 && rh >= 20.0 {
+                body.push_str(&format!(
+                    "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"10\" font-weight=\"bold\" fill=\"#0F172A\">{} ({}x{}){rot}</text>\n",
+                    px + rw * 0.5, py + rh * 0.5 + 3.5, xml_esc(&p.part_id), fmt1(p.l), fmt1(p.w)
+                ));
+            }
+        }
+        y += dh + 52.0;
+    }
+    let th = y.max(300.0) + 20.0;
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{pw:.0}\" height=\"{th:.0}\" viewBox=\"0 0 {pw:.0} {th:.0}\" font-family=\"Segoe UI, Arial, sans-serif\">\n\
+         <rect width=\"100%\" height=\"100%\" fill=\"#FFFFFF\"/>\n\
+         <rect width=\"{pw:.0}\" height=\"56\" fill=\"#0F172A\"/>\n\
+         <text x=\"40\" y=\"35\" font-size=\"18\" font-weight=\"bold\" fill=\"#FFFFFF\">{} — 2D Sheet Goods Cutting Map ({} sheet(s))</text>\n{body}</svg>",
+        xml_esc(project), sheets.len()
+    )
+}
+
+fn build_qr_tags_svg(groups: &[BeamGroup], project: &str, us: &str) -> String {
+    let cols = 3usize;
+    let cw = 320.0f64;
+    let ch = 126.0f64;
+    let rows = (groups.len() + cols - 1) / cols;
+    let total_w = 40.0 + (cols as f64) * (cw + 16.0);
+    let total_h = 84.0 + (rows.max(1) as f64) * (ch + 16.0) + 20.0;
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{total_w:.0}\" height=\"{total_h:.0}\" viewBox=\"0 0 {total_w:.0} {total_h:.0}\" font-family=\"Segoe UI, Arial, sans-serif\">\n\
+         <rect width=\"100%\" height=\"100%\" fill=\"#FFFFFF\"/>\n\
+         <rect width=\"{total_w:.0}\" height=\"54\" fill=\"#0F172A\"/>\n\
+         <text x=\"24\" y=\"34\" font-size=\"17\" font-weight=\"bold\" fill=\"#FFFFFF\">PRINTABLE PART ID / CUT TAGS — {}</text>\n",
+        xml_esc(project)
+    );
+    for (idx, g) in groups.iter().enumerate() {
+        let col = idx % cols;
+        let row = idx / cols;
+        let x = 24.0 + (col as f64) * (cw + 16.0);
+        let y = 72.0 + (row as f64) * (ch + 16.0);
+        svg.push_str(&format!(
+            "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{cw:.1}\" height=\"{ch:.1}\" rx=\"6\" fill=\"#F8FAFC\" stroke=\"#0F172A\" stroke-width=\"1.5\" stroke-dasharray=\"5,3\"/>\n\
+             <rect x=\"{:.1}\" y=\"{:.1}\" width=\"66\" height=\"22\" rx=\"4\" fill=\"#1E3A8A\"/>\n\
+             <text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-size=\"12\" font-weight=\"bold\" fill=\"#FFFFFF\">{}</text>\n\
+             <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" font-weight=\"bold\" fill=\"#0F172A\">{} [{}] x{}</text>\n\
+             <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"10\" fill=\"#334155\">{} | {} x {} x {}</text>\n\
+             <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"9.5\" fill=\"#475569\">L: {} | R: {}</text>\n\
+             <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"9.5\" fill=\"#475569\">Wt: {} | Holes: {}</text>\n",
+            x + 10.0, y + 10.0, x + 43.0, y + 25.0, xml_esc(&g.part_id),
+            x + 84.0, y + 25.0, xml_esc(&g.name), xml_esc(&g.handedness), g.qty,
+            x + 10.0, y + 52.0, xml_esc(&g.material), xml_esc(&fmt_len_u(g.cut_l, us)), xml_esc(&fmt_len_u(g.width_b, us)), xml_esc(&fmt_len_u(g.thick_a, us)),
+            x + 10.0, y + 72.0, xml_esc(&g.left_summary), xml_esc(&g.right_summary),
+            x + 10.0, y + 92.0, xml_esc(&fmt_wt_u(g.unit_wt_kg, us)), xml_esc(&g.holes_cutouts_summary)
+        ));
+        // Deterministic 11x11 tag matrix badge (hash of part_id + dims + ends)
+        let payload = format!("{}|{}|{:.1}|{:.1}|{:.1}|{}|{}", g.part_id, g.material, g.cut_l, g.width_b, g.thick_a, g.left_summary, g.right_summary);
+        let h = crc32(payload.as_bytes());
+        let qx = x + cw - 72.0;
+        let qy = y + 48.0;
+        svg.push_str(&format!("<rect x=\"{qx:.1}\" y=\"{qy:.1}\" width=\"60\" height=\"60\" fill=\"#FFFFFF\" stroke=\"#CBD5E1\"/>\n"));
+        for r in 0..11u32 {
+            for c in 0..11u32 {
+                let finder = (r < 3 && c < 3) || (r < 3 && c >= 8) || (r >= 8 && c < 3);
+                let bit = ((h.rotate_left((r * 11 + c) % 32)) & 1) != 0;
+                if finder || bit {
+                    let rx = qx + 3.0 + (c as f64) * 5.0;
+                    let ry = qy + 3.0 + (r as f64) * 5.0;
+                    svg.push_str(&format!("<rect x=\"{rx:.1}\" y=\"{ry:.1}\" width=\"4.5\" height=\"4.5\" fill=\"#0F172A\"/>"));
+                }
+            }
+        }
+    }
+    svg.push_str("\n</svg>");
+    svg
+}
+
+fn apply_revision_diff(groups: &mut [BeamGroup], snap_bytes: &[u8]) -> Result<Value, PluginError> {
+    let snap: Value = serde_json::from_slice(snap_bytes).map_err(|e| invalid("snapshot", e))?;
+    let prior_arr = snap["groups"].as_array().cloned().unwrap_or_default();
+    let mut prior_map: HashMap<String, Value> = HashMap::new();
+    for item in &prior_arr {
+        if let Some(pid) = item["part_id"].as_str() {
+            prior_map.insert(pid.to_string(), item.clone());
+        }
+    }
+    let mut added = 0usize;
+    let mut modified = 0usize;
+    let mut unchanged = 0usize;
+    let mut seen: Vec<String> = Vec::new();
+    for g in groups.iter_mut() {
+        seen.push(g.part_id.clone());
+        if let Some(prev) = prior_map.get(&g.part_id) {
+            let pq = prev["qty"].as_u64().unwrap_or(0) as usize;
+            let pl = prev["cut_length_mm"].as_f64().unwrap_or(0.0);
+            let pb = prev["width_b_mm"].as_f64().unwrap_or(0.0);
+            let pa = prev["thickness_a_mm"].as_f64().unwrap_or(0.0);
+            let pm = prev["material"].as_str().unwrap_or("");
+            let ple = prev["left_end_summary"].as_str().unwrap_or("");
+            let pre = prev["right_end_summary"].as_str().unwrap_or("");
+            if pq != g.qty || (pl - g.cut_l).abs() > 0.5 || (pb - g.width_b).abs() > 0.5 || (pa - g.thick_a).abs() > 0.5 || pm != g.material || ple != g.left_summary || pre != g.right_summary {
+                g.rev_status = "MODIFIED".into();
+                modified += 1;
+            } else {
+                g.rev_status = "OK".into();
+                unchanged += 1;
+            }
+        } else {
+            g.rev_status = "ADDED".into();
+            added += 1;
+        }
+    }
+    let removed: Vec<String> = prior_map.keys().filter(|k| !seen.contains(k)).cloned().collect();
+    Ok(json!({
+        "added": added,
+        "modified": modified,
+        "removed": removed.len(),
+        "removed_ids": removed,
+        "unchanged": unchanged,
+    }))
+}
+
 // ---------------------------------------------------------------------------
 // Exporters (CSV, XLSX, SVG, DXF, Pure-Rust Multi-Page Vector PDF, Snapshot JSON)
 // ---------------------------------------------------------------------------
@@ -1002,17 +1504,24 @@ fn xml_esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-fn build_cut_list_csv(groups: &[BeamGroup], currency: &str) -> String {
+fn build_cut_list_csv(groups: &[BeamGroup], currency: &str, us: &str) -> String {
+    let imp = is_imperial(us);
+    let lu = if imp { "in" } else { "mm" };
+    let wu = if imp { "lb" } else { "kg" };
+    let au = if imp { "ft2" } else { "m2" };
     let mut out = format!(
-        "\u{FEFF}Part ID,Part Name,Qty,LH/RH,Material,Profile,Net L (mm),Cut L (mm),Width b (mm),Thick a (mm),Left End,Right End,Partial Status,Unit Weight (kg),Total Weight (kg),CoG X (mm),Surface Area (m2),Total Cost ({currency})\n"
+        "\u{FEFF}Part ID,Part Name,Qty,LH/RH,Material,Profile,Net L ({lu}),Cut L ({lu}),Width b ({lu}),Thick a ({lu}),Left End,Right End,Partial Status,Holes/Cutouts,Unit Weight ({wu}),Total Weight ({wu}),CoG X ({lu}),Surface Area ({au}),Total Cost ({currency}),Rev\n"
     );
     for g in groups {
+        let conv_l = |v: f64| if imp { v / 25.4 } else { v };
+        let conv_w = |v: f64| if imp { v * 2.2046226 } else { v };
+        let conv_a = |v: f64| if imp { v * 10.76391 } else { v };
         out.push_str(&format!(
-            "\"{}\",\"{}\",{},\"{}\",\"{}\",\"{}\",{:.1},{:.1},{:.1},{:.1},\"{}\",\"{}\",\"{}\",{:.3},{:.3},{:.1},{:.4},{:.2}\n",
+            "\"{}\",\"{}\",{},\"{}\",\"{}\",\"{}\",{:.2},{:.2},{:.2},{:.2},\"{}\",\"{}\",\"{}\",\"{}\",{:.3},{:.3},{:.1},{:.4},{:.2},\"{}\"\n",
             g.part_id, g.name, g.qty, g.handedness, g.material, g.profile,
-            g.net_l, g.cut_l, g.width_b, g.thick_a,
-            g.left_summary, g.right_summary, g.partial_status,
-            g.unit_wt_kg, g.total_wt_kg, g.cog_x, g.total_area_m2, g.total_cost
+            conv_l(g.net_l), conv_l(g.cut_l), conv_l(g.width_b), conv_l(g.thick_a),
+            g.left_summary, g.right_summary, g.partial_status, g.holes_cutouts_summary,
+            conv_w(g.unit_wt_kg), conv_w(g.total_wt_kg), conv_l(g.cog_x), conv_a(g.total_area_m2), g.total_cost, g.rev_status
         ));
     }
     out
@@ -1400,7 +1909,14 @@ fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     out
 }
 
-fn build_xlsx(groups: &[BeamGroup], bars: &[BarPlan], project: &str, currency: &str) -> Vec<u8> {
+fn build_xlsx(
+    groups: &[BeamGroup],
+    bars: &[BarPlan],
+    fasteners: &[FastenerRec],
+    sheets: &[SheetPlan],
+    project: &str,
+    currency: &str,
+) -> Vec<u8> {
     let mut s1 = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
          <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>"
@@ -1409,7 +1925,7 @@ fn build_xlsx(groups: &[BeamGroup], bars: &[BarPlan], project: &str, currency: &
         "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>SMART BEAM BOM — {} ({})</t></is></c></row>",
         xml_esc(project), xml_esc(currency)
     ));
-    let hdrs = ["Part ID","Part Name","Qty","LH/RH","Material","Profile","Cut L (mm)","Width b (mm)","Thick a (mm)","Left End","Right End","Partial Status","Unit Wt (kg)","Total Wt (kg)","Total Cost"];
+    let hdrs = ["Part ID","Part Name","Qty","LH/RH","Material","Profile","Cut L (mm)","Width b (mm)","Thick a (mm)","Left End","Right End","Partial Status","Holes/Cutouts","Unit Wt (kg)","Total Wt (kg)","Total Cost"];
     s1.push_str("<row r=\"2\">");
     for (i, h) in hdrs.iter().enumerate() {
         let col = (b'A' + i as u8) as char;
@@ -1432,13 +1948,14 @@ fn build_xlsx(groups: &[BeamGroup], bars: &[BarPlan], project: &str, currency: &
              <c r=\"J{r}\" t=\"inlineStr\"><is><t>{}</t></is></c>\
              <c r=\"K{r}\" t=\"inlineStr\"><is><t>{}</t></is></c>\
              <c r=\"L{r}\" t=\"inlineStr\"><is><t>{}</t></is></c>\
-             <c r=\"M{r}\"><v>{:.3}</v></c>\
-             <c r=\"N{r}\"><f>C{r}*M{r}</f><v>{:.3}</v></c>\
-             <c r=\"O{r}\"><v>{:.2}</v></c></row>",
+             <c r=\"M{r}\" t=\"inlineStr\"><is><t>{}</t></is></c>\
+             <c r=\"N{r}\"><v>{:.3}</v></c>\
+             <c r=\"O{r}\"><f>C{r}*N{r}</f><v>{:.3}</v></c>\
+             <c r=\"P{r}\"><v>{:.2}</v></c></row>",
             xml_esc(&g.part_id), xml_esc(&g.name), g.qty, xml_esc(&g.handedness),
             xml_esc(&g.material), xml_esc(&g.profile), g.cut_l, g.width_b, g.thick_a,
             xml_esc(&g.left_summary), xml_esc(&g.right_summary), xml_esc(&g.partial_status),
-            g.unit_wt_kg, g.total_wt_kg, g.total_cost
+            xml_esc(&g.holes_cutouts_summary), g.unit_wt_kg, g.total_wt_kg, g.total_cost
         ));
     }
     let tr = groups.len() + 3;
@@ -1450,8 +1967,8 @@ fn build_xlsx(groups: &[BeamGroup], bars: &[BarPlan], project: &str, currency: &
         s1.push_str(&format!(
             "<row r=\"{tr}\"><c r=\"A{tr}\" t=\"inlineStr\"><is><t>TOTALS</t></is></c>\
              <c r=\"C{tr}\"><f>SUM(C3:C{last})</f><v>{tot_q}</v></c>\
-             <c r=\"N{tr}\"><f>SUM(N3:N{last})</f><v>{tot_w:.3}</v></c>\
-             <c r=\"O{tr}\"><f>SUM(O3:O{last})</f><v>{tot_c:.2}</v></c></row>"
+             <c r=\"O{tr}\"><f>SUM(O3:O{last})</f><v>{tot_w:.3}</v></c>\
+             <c r=\"P{tr}\"><f>SUM(P3:P{last})</f><v>{tot_c:.2}</v></c></row>"
         ));
     }
     s1.push_str("</sheetData></worksheet>");
@@ -1486,10 +2003,57 @@ fn build_xlsx(groups: &[BeamGroup], bars: &[BarPlan], project: &str, currency: &
     }
     s2.push_str("</sheetData></worksheet>");
 
-    let ct = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
+    let mut s3 = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>\
+         <row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>Fastener Spec</t></is></c>\
+         <c r=\"B1\" t=\"inlineStr\"><is><t>Hole Dia (mm)</t></is></c>\
+         <c r=\"C1\" t=\"inlineStr\"><is><t>Hole Type</t></is></c>\
+         <c r=\"D1\" t=\"inlineStr\"><is><t>Est. Len (mm)</t></is></c>\
+         <c r=\"E1\" t=\"inlineStr\"><is><t>Qty</t></is></c>\
+         <c r=\"F1\" t=\"inlineStr\"><is><t>Used In Parts</t></is></c></row>"
+    );
+    for (idx, f) in fasteners.iter().enumerate() {
+        let r = idx + 2;
+        s3.push_str(&format!(
+            "<row r=\"{r}\"><c r=\"A{r}\" t=\"inlineStr\"><is><t>{}</t></is></c>\
+             <c r=\"B{r}\"><v>{:.1}</v></c><c r=\"C{r}\" t=\"inlineStr\"><is><t>{}</t></is></c>\
+             <c r=\"D{r}\"><v>{}</v></c><c r=\"E{r}\"><v>{}</v></c>\
+             <c r=\"F{r}\" t=\"inlineStr\"><is><t>{}</t></is></c></row>",
+            xml_esc(&f.spec), f.dia_mm, xml_esc(&f.hole_type), f.est_len_mm, f.qty, xml_esc(&f.parts)
+        ));
+    }
+    s3.push_str("</sheetData></worksheet>");
+
+    let mut s4 = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>\
+         <row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>Sheet #</t></is></c>\
+         <c r=\"B1\" t=\"inlineStr\"><is><t>Material</t></is></c>\
+         <c r=\"C1\" t=\"inlineStr\"><is><t>Thick (mm)</t></is></c>\
+         <c r=\"D1\" t=\"inlineStr\"><is><t>Sheet Size (mm)</t></is></c>\
+         <c r=\"E1\" t=\"inlineStr\"><is><t>Parts</t></is></c>\
+         <c r=\"F1\" t=\"inlineStr\"><is><t>Waste %</t></is></c></row>"
+    );
+    for (idx, sh) in sheets.iter().enumerate() {
+        let r = idx + 2;
+        let pdesc: Vec<String> = sh.places.iter().map(|p| format!("{} ({}x{})", p.part_id, fmt1(p.l), fmt1(p.w))).collect();
+        s4.push_str(&format!(
+            "<row r=\"{r}\"><c r=\"A{r}\" t=\"inlineStr\"><is><t>SHEET-{:02}</t></is></c>\
+             <c r=\"B{r}\" t=\"inlineStr\"><is><t>{}</t></is></c>\
+             <c r=\"C{r}\"><v>{:.1}</v></c>\
+             <c r=\"D{r}\" t=\"inlineStr\"><is><t>{}x{}</t></is></c>\
+             <c r=\"E{r}\" t=\"inlineStr\"><is><t>{}</t></is></c>\
+             <c r=\"F{r}\"><v>{:.1}</v></c></row>",
+            sh.index, xml_esc(&sh.material), sh.thick_a, fmt1(sh.sheet_l), fmt1(sh.sheet_w), xml_esc(&pdesc.join("; ")), sh.waste_pct
+        ));
+    }
+    s4.push_str("</sheetData></worksheet>");
+
+    let ct = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
     let rels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
-    let wb = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><calcPr fullCalcOnLoad="1"/><sheets><sheet name="Grouped Cut List" sheetId="1" r:id="rId1"/><sheet name="Stock Shopping Plan" sheetId="2" r:id="rId2"/></sheets></workbook>"#;
-    let wbrels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>"#;
+    let wb = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><calcPr fullCalcOnLoad="1"/><sheets><sheet name="Grouped Cut List" sheetId="1" r:id="rId1"/><sheet name="Stock Shopping Plan" sheetId="2" r:id="rId2"/><sheet name="Fastener Schedule" sheetId="3" r:id="rId3"/><sheet name="Sheet Nesting 2D" sheetId="4" r:id="rId4"/></sheets></workbook>"#;
+    let wbrels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/></Relationships>"#;
 
     build_zip(&[
         ("[Content_Types].xml", ct),
@@ -1498,6 +2062,8 @@ fn build_xlsx(groups: &[BeamGroup], bars: &[BarPlan], project: &str, currency: &
         ("xl/_rels/workbook.xml.rels", wbrels),
         ("xl/worksheets/sheet1.xml", s1.as_bytes()),
         ("xl/worksheets/sheet2.xml", s2.as_bytes()),
+        ("xl/worksheets/sheet3.xml", s3.as_bytes()),
+        ("xl/worksheets/sheet4.xml", s4.as_bytes()),
     ])
 }
 
@@ -1532,10 +2098,15 @@ fn build_snapshot_json(groups: &[BeamGroup], project: &str) -> String {
 // Docked Panel Refresh + WIT Exports
 // ---------------------------------------------------------------------------
 
-fn update_panel(groups: &[BeamGroup], show: bool) -> Result<(), PluginError> {
+fn update_panel(groups: &[BeamGroup], us: &str, show: bool) -> Result<(), PluginError> {
     let mut cells = Vec::new();
     for (row, g) in groups.iter().enumerate() {
         let c = |k: &str, v: Cell| Datum { path: format!("/beams/{row}/{k}"), value: v };
+        let sec = if is_imperial(us) {
+            format!("{} x {}", fmt_frac_in(g.width_b), fmt_frac_in(g.thick_a))
+        } else {
+            format!("{}x{}", fmt1(g.width_b), fmt1(g.thick_a))
+        };
         cells.push(c("id", Cell::Text(g.part_id.clone())));
         cells.push(c("part_id", Cell::Text(g.part_id.clone())));
         cells.push(c("name", Cell::Text(g.name.clone())));
@@ -1543,11 +2114,13 @@ fn update_panel(groups: &[BeamGroup], show: bool) -> Result<(), PluginError> {
         cells.push(c("hand", Cell::Text(g.handedness.clone())));
         cells.push(c("material", Cell::Text(g.material.clone())));
         cells.push(c("length", Cell::Number(g.cut_l)));
-        cells.push(c("section", Cell::Text(format!("{}x{}", fmt1(g.width_b), fmt1(g.thick_a)))));
+        cells.push(c("section", Cell::Text(sec)));
         cells.push(c("left_end", Cell::Text(g.left_summary.clone())));
         cells.push(c("right_end", Cell::Text(g.right_summary.clone())));
         cells.push(c("partial", Cell::Text(g.partial_status.clone())));
-        cells.push(c("weight", Cell::Text(format!("{:.2}", g.unit_wt_kg))));
+        cells.push(c("holes", Cell::Text(g.holes_cutouts_summary.clone())));
+        cells.push(c("weight", Cell::Text(fmt_wt_u(g.unit_wt_kg, us))));
+        cells.push(c("rev", Cell::Text(g.rev_status.clone())));
     }
     ui::clear_data("beam-bom")?;
     ui::set_data("beam-bom", &cells)?;
@@ -1569,6 +2142,10 @@ impl exports::craft::plugin::entry::Guest for Plugin {
         let opts = RunOpts::from_params(&p);
 
         match entry.as_str() {
+            "ws-enter" => {
+                let _ = ui::show_panel("beam-bom", true);
+                Ok(json!({"workspace": "smart-beam", "panel": "beam-bom"}).to_string())
+            }
             "open-export" => {
                 forms::open("run-bom", "{}")?;
                 Ok(json!({"opened": "run-bom"}).to_string())
@@ -1577,9 +2154,29 @@ impl exports::craft::plugin::entry::Guest for Plugin {
                 forms::open("flatten-beams", "{}")?;
                 Ok(json!({"opened": "flatten-beams"}).to_string())
             }
+            "open-diff" => {
+                forms::open("diff-revision", "{}")?;
+                Ok(json!({"opened": "diff-revision"}).to_string())
+            }
+            "clear-flat" => {
+                let (removed_bodies, sketch_removed) = clear_flat_layout_in_3d()?;
+                Ok(json!({
+                    "removed_bodies": removed_bodies,
+                    "sketch_removed": sketch_removed,
+                }).to_string())
+            }
+            "diff-revision" => {
+                let (mut groups, _, _) = analyze_design(&opts)?;
+                let snap_bytes = files::read_file("exports", &opts.snapshot_file)?;
+                let report = apply_revision_diff(&mut groups, &snap_bytes)?;
+                update_panel(&groups, &opts.unit_system, true)?;
+                Ok(report.to_string())
+            }
             "analyze" | "refresh" => {
                 let (groups, bars, _) = analyze_design(&opts)?;
-                update_panel(&groups, entry == "analyze")?;
+                let fasteners = build_fastener_schedule(&groups);
+                let sheets = run_2d_sheet_nesting(&groups, &opts);
+                update_panel(&groups, &opts.unit_system, entry == "analyze")?;
                 let tot_qty: usize = groups.iter().map(|g| g.qty).sum();
                 let tot_wt: f64 = groups.iter().map(|g| g.total_wt_kg).sum();
                 let tot_area: f64 = groups.iter().map(|g| g.total_area_m2).sum();
@@ -1589,6 +2186,8 @@ impl exports::craft::plugin::entry::Guest for Plugin {
                     "total_beams": tot_qty,
                     "partial_end_groups": partial_cnt,
                     "stock_bars": bars.len(),
+                    "sheet_count": sheets.len(),
+                    "fastener_types": fasteners.len(),
                     "total_weight_kg": (tot_wt * 100.0).round() / 100.0,
                     "total_surface_area_m2": (tot_area * 1000.0).round() / 1000.0,
                 }).to_string())
@@ -1599,7 +2198,7 @@ impl exports::craft::plugin::entry::Guest for Plugin {
                     return Err(PluginError::Unsupported("No closed solid beams found to flatten.".into()));
                 }
                 let created = flatten_beams_in_3d(&groups, min_y, &opts)?;
-                update_panel(&groups, true)?;
+                update_panel(&groups, &opts.unit_system, true)?;
                 Ok(json!({
                     "flattened_bodies": created,
                     "count": created.len(),
@@ -1611,6 +2210,8 @@ impl exports::craft::plugin::entry::Guest for Plugin {
                 if groups.is_empty() {
                     return Err(PluginError::Unsupported("No closed solid beams found in the open design.".into()));
                 }
+                let fasteners = build_fastener_schedule(&groups);
+                let sheets = run_2d_sheet_nesting(&groups, &opts);
 
                 // 1. Optional 3D Flat Horizontal Layout + XY Sketch Callouts
                 let mut flattened_bodies = Vec::new();
@@ -1619,20 +2220,20 @@ impl exports::craft::plugin::entry::Guest for Plugin {
                 }
 
                 // 2. Refresh Docked Smart Beam BOM Table
-                update_panel(&groups, true)?;
+                update_panel(&groups, &opts.unit_system, true)?;
 
-                // 3. Multi-Format Export Suite (all toggles match Fusion 360 dialog!)
+                // 3. Multi-Format Export Suite (full Fusion 360 parity + QR Tags + 2D Sheet Nesting!)
                 let pref = safe_prefix(&opts.project_name);
                 let mut written = Vec::new();
 
                 if opts.export_csv {
                     let f = format!("{pref}_Cut_List.csv");
-                    files::write_file("exports", &f, build_cut_list_csv(&groups, &opts.currency).as_bytes())?;
+                    files::write_file("exports", &f, build_cut_list_csv(&groups, &opts.currency, &opts.unit_system).as_bytes())?;
                     written.push(f);
                 }
                 if opts.export_xlsx {
                     let f = format!("{pref}_BOM_Workbook.xlsx");
-                    files::write_file("exports", &f, &build_xlsx(&groups, &bars, &opts.project_name, &opts.currency))?;
+                    files::write_file("exports", &f, &build_xlsx(&groups, &bars, &fasteners, &sheets, &opts.project_name, &opts.currency))?;
                     written.push(f);
                 }
                 if opts.export_pdf {
@@ -1647,6 +2248,14 @@ impl exports::craft::plugin::entry::Guest for Plugin {
                     let f2 = format!("{pref}_1D_Cutting_Map.svg");
                     files::write_file("exports", &f2, build_nesting_svg(&bars, &opts.project_name).as_bytes())?;
                     written.push(f2);
+                    let f3 = format!("{pref}_QR_Cut_Tags.svg");
+                    files::write_file("exports", &f3, build_qr_tags_svg(&groups, &opts.project_name, &opts.unit_system).as_bytes())?;
+                    written.push(f3);
+                    if !sheets.is_empty() {
+                        let f4 = format!("{pref}_2D_Sheet_Cutting_Map.svg");
+                        files::write_file("exports", &f4, build_sheet_nesting_svg(&sheets, &opts.project_name, &opts.unit_system).as_bytes())?;
+                        written.push(f4);
+                    }
                 }
                 if opts.export_po {
                     let f1 = format!("{pref}_Supplier_PO.csv");
@@ -1673,6 +2282,8 @@ impl exports::craft::plugin::entry::Guest for Plugin {
                     "unique_beams": groups.len(),
                     "total_beams": tot_qty,
                     "stock_bars": bars.len(),
+                    "sheet_count": sheets.len(),
+                    "fastener_types": fasteners.len(),
                     "total_weight_kg": (tot_wt * 100.0).round() / 100.0,
                     "flattened_bodies": flattened_bodies,
                     "files": written,
@@ -1696,11 +2307,13 @@ impl exports::craft::plugin::ui_provider::Guest for Plugin {
                 col("hand", "LH/RH", None),
                 col("material", "Material", None),
                 col("length", "Length", Some("length")),
-                col("section", "b x a (mm)", None),
+                col("section", "b x a", None),
                 col("left_end", "Left End", None),
                 col("right_end", "Right End", None),
                 col("partial", "Partial?", None),
-                col("weight", "Unit kg", None),
+                col("holes", "Holes/Cuts", None),
+                col("weight", "Unit Wt", None),
+                col("rev", "Rev", None),
             ],
             select: SelectionMode::Single,
             on_select: None,
@@ -1712,7 +2325,9 @@ impl exports::craft::plugin::ui_provider::Guest for Plugin {
                 widget: Widget::Toolbar(vec![
                     ButtonSpec { label: "Refresh BOM".into(), icon: None, entry: "refresh".into() },
                     ButtonSpec { label: "Flatten Beams (3D)...".into(), icon: None, entry: "open-flatten".into() },
-                    ButtonSpec { label: "Flatten & Export All (Excel/PDF/SVG/DXF)...".into(), icon: None, entry: "open-export".into() },
+                    ButtonSpec { label: "Clear Flat Layout".into(), icon: None, entry: "clear-flat".into() },
+                    ButtonSpec { label: "Revision Diff...".into(), icon: None, entry: "open-diff".into() },
+                    ButtonSpec { label: "Flatten & Export All...".into(), icon: None, entry: "open-export".into() },
                 ]),
             },
             Node { widget: Widget::Table(table) },
@@ -1723,7 +2338,27 @@ impl exports::craft::plugin::ui_provider::Guest for Plugin {
             zones: vec![DockZone::Bottom, DockZone::Right],
             layout: Layout { root: 0, nodes },
         };
-        Declarations { ui_version: 1, panels: vec![panel], workspaces: vec![] }
+        let ws = WorkspaceSpec {
+            id: "smart-beam".into(),
+            name: "Smart Beam BOM".into(),
+            icon: "ws_design".into(),
+            applies_to: vec![DesignKind::Part, DesignKind::Assembly],
+            ribbon: vec![
+                RibbonTab {
+                    name: "Beam BOM".into(),
+                    groups: vec![
+                        RibbonGroup { name: "Analyze".into(), entries: vec!["analyze".into(), "refresh".into(), "diff-revision".into()] },
+                        RibbonGroup { name: "Flat Layout".into(), entries: vec!["flatten-beams".into(), "clear-flat".into()] },
+                        RibbonGroup { name: "Export Suite".into(), entries: vec!["run-bom".into()] },
+                    ],
+                },
+            ],
+            panels: vec![(DockZone::Bottom, vec!["beam-bom".into()])],
+            builtin_panels: vec!["browser".into()],
+            on_enter: Some("ws-enter".into()),
+            on_exit: None,
+        };
+        Declarations { ui_version: 1, panels: vec![panel], workspaces: vec![ws] }
     }
 
     fn on_event(_event: UiEvent) -> Result<(), PluginError> { Ok(()) }

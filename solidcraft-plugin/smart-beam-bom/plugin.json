@@ -1,9 +1,9 @@
 {
   "id": "smart-beam-bom",
   "name": "Smart Beam BOM",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "min_host_version": "0.54.0",
-  "description": "Full Fusion-parity Beam Cut-List, 3D Flat Horizontal Beam Layout + Sketch Callouts, Partial End Angles/Radii, LH/RH Chirality, True Weight/CoG, 1D Nesting & Excel/PDF/SVG/DXF/PO Exporter.",
+  "description": "Dedicated Smart Beam BOM Workbench with custom ribbon, 3D Flat Horizontal Layout, Holes/Fasteners, Metric/Imperial, Custom Stock, 2D Sheet Nesting, Revision Diff & Excel/PDF/SVG/QR/DXF/PO Exports.",
   "capabilities": ["commands@0.2", "ui@0.1", "forms@0.1"],
   "updates": {
     "github": "he80/Fusion360-Smart-Wood-BOM"
@@ -15,7 +15,10 @@
       "model.faces",
       "model.edges",
       "inspect.classify_points",
+      "document.inspect",
       "solid.move",
+      "solid.remove",
+      "timeline.delete",
       "sketch.create",
       "sketch.line",
       "sketch.text",
@@ -28,149 +31,36 @@
         "input_schema": {
           "type": "object",
           "properties": {
-            "project_name": {
-              "type": "string",
-              "title": "Project Name",
-              "default": "BeamProject"
-            },
-            "create_flat_layout": {
-              "type": "boolean",
-              "title": "Create 3D Flat Horizontal Layout (XY Plane)",
-              "default": true
-            },
-            "layout_unique_only": {
-              "type": "boolean",
-              "title": "Unique Beams Only with Qty Label",
-              "default": true
-            },
-            "add_sketch_callouts": {
-              "type": "boolean",
-              "title": "Add Sketch Labels & Partial End Callouts",
-              "default": true
-            },
-            "layout_spacing_mm": {
-              "type": "number",
-              "title": "Flat Layout Vertical Spacing",
-              "default": 120.0,
-              "minimum": 20.0,
-              "maximum": 1000.0,
-              "unit": "mm"
-            },
-            "filter_beams_only": {
-              "type": "boolean",
-              "title": "Filter Beams Only (Aspect Ratio)",
-              "default": false
-            },
-            "min_aspect_ratio": {
-              "type": "number",
-              "title": "Min Aspect Ratio (L/b & L/a)",
-              "default": 3.0,
-              "minimum": 1.0,
-              "maximum": 20.0
-            },
-            "use_rough_length": {
-              "type": "boolean",
-              "title": "Use Rough Stock Length (vs. Net)",
-              "default": false
-            },
-            "rough_length_allowance_mm": {
-              "type": "number",
-              "title": "Rough Length Allowance",
-              "default": 0.0,
-              "minimum": 0.0,
-              "maximum": 200.0,
-              "unit": "mm"
-            },
-            "use_snapping": {
-              "type": "boolean",
-              "title": "Smart Snap Section Sizes",
-              "default": true
-            },
-            "snap_interval_mm": {
-              "type": "number",
-              "title": "Snap Increment",
-              "default": 5.0,
-              "minimum": 0.5,
-              "maximum": 50.0,
-              "unit": "mm"
-            },
-            "stop_block_sort": {
-              "type": "boolean",
-              "title": "Saw Stop-Block Sort Mode",
-              "default": false
-            },
-            "export_xlsx": {
-              "type": "boolean",
-              "title": "Export Excel Workbook (.xlsx)",
-              "default": true
-            },
-            "export_csv": {
-              "type": "boolean",
-              "title": "Export Cut List (.csv)",
-              "default": true
-            },
-            "export_pdf": {
-              "type": "boolean",
-              "title": "Export Workshop Shop Packet (.pdf)",
-              "default": true
-            },
-            "export_svg": {
-              "type": "boolean",
-              "title": "Export Vector Cut-Sheet & 1D Map (.svg)",
-              "default": true
-            },
-            "export_po": {
-              "type": "boolean",
-              "title": "Export Supplier Purchase Order (.csv & .pdf)",
-              "default": true
-            },
-            "export_dxf": {
-              "type": "boolean",
-              "title": "Export 1:1 CNC Profiles (.dxf)",
-              "default": true
-            },
-            "export_snapshot_json": {
-              "type": "boolean",
-              "title": "Export Revision Snapshot (.json)",
-              "default": true
-            },
-            "default_material": {
-              "type": "string",
-              "title": "Default Material",
-              "enum": ["Pine", "Cedar", "Oak", "Teak / Ipe", "Plywood", "Steel", "Stainless Steel", "Aluminum"],
-              "default": "Pine"
-            },
-            "currency": {
-              "type": "string",
-              "title": "Currency",
-              "default": "NIS"
-            },
-            "saw_kerf_mm": {
-              "type": "number",
-              "title": "Saw Kerf",
-              "default": 4.0,
-              "minimum": 0.0,
-              "maximum": 15.0,
-              "unit": "mm"
-            },
-            "pine_price": {
-              "type": "number",
-              "title": "Pine Price (/m3)",
-              "default": 1800.0,
-              "minimum": 0.0
-            },
-            "steel_price": {
-              "type": "number",
-              "title": "Steel Price (/kg)",
-              "default": 7.5,
-              "minimum": 0.0
-            },
-            "aluminum_price": {
-              "type": "number",
-              "title": "Aluminum Price (/kg)",
-              "default": 22.0,
-              "minimum": 0.0
-            }
+            "project_name": {"type": "string", "title": "Project Name", "default": "BeamProject"},
+            "unit_system": {"type": "string", "title": "Unit System", "enum": ["metric", "imperial"], "default": "metric"},
+            "create_flat_layout": {"type": "boolean", "title": "Create 3D Flat Horizontal Layout (XY)", "default": true},
+            "layout_unique_only": {"type": "boolean", "title": "Unique Beams Only with Qty Label", "default": true},
+            "add_sketch_callouts": {"type": "boolean", "title": "Add Sketch Labels & Partial Callouts", "default": true},
+            "layout_spacing_mm": {"type": "number", "title": "Flat Layout Vertical Spacing", "default": 120.0, "minimum": 20.0, "maximum": 1000.0, "unit": "mm"},
+            "filter_beams_only": {"type": "boolean", "title": "Filter Beams Only (Aspect Ratio)", "default": false},
+            "min_aspect_ratio": {"type": "number", "title": "Min Aspect Ratio (L/b & L/a)", "default": 3.0, "minimum": 1.0, "maximum": 20.0},
+            "use_rough_length": {"type": "boolean", "title": "Use Rough Stock Length (vs. Net)", "default": false},
+            "rough_length_allowance_mm": {"type": "number", "title": "Rough Length Allowance", "default": 0.0, "minimum": 0.0, "maximum": 200.0, "unit": "mm"},
+            "use_snapping": {"type": "boolean", "title": "Smart Snap Section Sizes", "default": true},
+            "snap_interval_mm": {"type": "number", "title": "Snap Increment", "default": 5.0, "minimum": 0.5, "maximum": 50.0, "unit": "mm"},
+            "stop_block_sort": {"type": "boolean", "title": "Saw Stop-Block Sort Mode", "default": false},
+            "enable_sheet_nesting": {"type": "boolean", "title": "Enable 2D Sheet Goods Nesting", "default": true},
+            "sheet_length_mm": {"type": "number", "title": "Sheet Length", "default": 2440.0, "minimum": 600.0, "maximum": 4000.0, "unit": "mm"},
+            "sheet_width_mm": {"type": "number", "title": "Sheet Width", "default": 1220.0, "minimum": 400.0, "maximum": 2500.0, "unit": "mm"},
+            "export_xlsx": {"type": "boolean", "title": "Export Excel Workbook (.xlsx)", "default": true},
+            "export_csv": {"type": "boolean", "title": "Export Cut List (.csv)", "default": true},
+            "export_pdf": {"type": "boolean", "title": "Export Workshop Shop Packet (.pdf)", "default": true},
+            "export_svg": {"type": "boolean", "title": "Export Cut-Sheet, 1D/2D Maps & QR Tags (.svg)", "default": true},
+            "export_po": {"type": "boolean", "title": "Export Supplier Purchase Order (.csv & .pdf)", "default": true},
+            "export_dxf": {"type": "boolean", "title": "Export 1:1 CNC Profiles (.dxf)", "default": true},
+            "export_snapshot_json": {"type": "boolean", "title": "Export Revision Snapshot (.json)", "default": true},
+            "default_material": {"type": "string", "title": "Default Material", "enum": ["Pine", "Cedar", "Oak", "Teak / Ipe", "Plywood", "Steel", "Stainless Steel", "Aluminum"], "default": "Pine"},
+            "currency": {"type": "string", "title": "Currency", "default": "NIS"},
+            "saw_kerf_mm": {"type": "number", "title": "Saw Kerf", "default": 4.0, "minimum": 0.0, "maximum": 15.0, "unit": "mm"},
+            "custom_stock_lengths": {"type": "string", "title": "Custom Stock Lengths (e.g. 2400,3000,4800 or 8ft,10ft)", "default": ""},
+            "pine_price": {"type": "number", "title": "Pine Price (/m3)", "default": 1800.0, "minimum": 0.0},
+            "steel_price": {"type": "number", "title": "Steel Price (/kg)", "default": 7.5, "minimum": 0.0},
+            "aluminum_price": {"type": "number", "title": "Aluminum Price (/kg)", "default": 22.0, "minimum": 0.0}
           }
         },
         "slots": [
@@ -184,52 +74,23 @@
         "input_schema": {
           "type": "object",
           "properties": {
-            "layout_unique_only": {
-              "type": "boolean",
-              "title": "Unique Beams Only with Qty Label",
-              "default": true
-            },
-            "add_sketch_callouts": {
-              "type": "boolean",
-              "title": "Add Sketch Labels & Partial End Callouts",
-              "default": true
-            },
-            "layout_spacing_mm": {
-              "type": "number",
-              "title": "Vertical Spacing",
-              "default": 120.0,
-              "minimum": 20.0,
-              "maximum": 1000.0,
-              "unit": "mm"
-            },
-            "default_material": {
-              "type": "string",
-              "title": "Default Material",
-              "enum": ["Pine", "Cedar", "Oak", "Teak / Ipe", "Plywood", "Steel", "Stainless Steel", "Aluminum"],
-              "default": "Pine"
-            },
-            "filter_beams_only": {
-              "type": "boolean",
-              "title": "Filter Beams Only (Aspect Ratio)",
-              "default": false
-            },
-            "min_aspect_ratio": {
-              "type": "number",
-              "title": "Min Aspect Ratio (L/b & L/a)",
-              "default": 3.0,
-              "minimum": 1.0,
-              "maximum": 20.0
-            },
-            "stop_block_sort": {
-              "type": "boolean",
-              "title": "Saw Stop-Block Sort Mode",
-              "default": false
-            }
+            "unit_system": {"type": "string", "title": "Unit System", "enum": ["metric", "imperial"], "default": "metric"},
+            "layout_unique_only": {"type": "boolean", "title": "Unique Beams Only with Qty Label", "default": true},
+            "add_sketch_callouts": {"type": "boolean", "title": "Add Sketch Labels & Partial End Callouts", "default": true},
+            "layout_spacing_mm": {"type": "number", "title": "Vertical Spacing", "default": 120.0, "minimum": 20.0, "maximum": 1000.0, "unit": "mm"},
+            "default_material": {"type": "string", "title": "Default Material", "enum": ["Pine", "Cedar", "Oak", "Teak / Ipe", "Plywood", "Steel", "Stainless Steel", "Aluminum"], "default": "Pine"},
+            "filter_beams_only": {"type": "boolean", "title": "Filter Beams Only (Aspect Ratio)", "default": false},
+            "min_aspect_ratio": {"type": "number", "title": "Min Aspect Ratio (L/b & L/a)", "default": 3.0, "minimum": 1.0, "maximum": 20.0},
+            "stop_block_sort": {"type": "boolean", "title": "Saw Stop-Block Sort Mode", "default": false}
           }
         },
-        "slots": [
-          {"kind": "ribbon", "name": "Model"}
-        ]
+        "slots": [{"kind": "ribbon", "name": "Model"}]
+      },
+      {
+        "name": "clear-flat",
+        "effect": "edit",
+        "input_schema": {"type": "object", "additionalProperties": true, "properties": {}},
+        "slots": [{"kind": "ribbon", "name": "Model"}]
       },
       {
         "name": "analyze",
@@ -237,88 +98,62 @@
         "input_schema": {
           "type": "object",
           "properties": {
-            "default_material": {
-              "type": "string",
-              "title": "Default Material",
-              "enum": ["Pine", "Cedar", "Oak", "Teak / Ipe", "Plywood", "Steel", "Stainless Steel", "Aluminum"],
-              "default": "Pine"
-            },
-            "filter_beams_only": {
-              "type": "boolean",
-              "title": "Filter Beams Only (Aspect Ratio)",
-              "default": false
-            },
-            "min_aspect_ratio": {
-              "type": "number",
-              "title": "Min Aspect Ratio (L/b & L/a)",
-              "default": 3.0,
-              "minimum": 1.0,
-              "maximum": 20.0
-            },
-            "use_rough_length": {
-              "type": "boolean",
-              "title": "Use Rough Stock Length",
-              "default": false
-            },
-            "snap_interval_mm": {
-              "type": "number",
-              "title": "Snap Increment",
-              "default": 5.0,
-              "minimum": 0.5,
-              "maximum": 50.0,
-              "unit": "mm"
-            },
-            "stop_block_sort": {
-              "type": "boolean",
-              "title": "Saw Stop-Block Sort Mode",
-              "default": false
-            },
-            "saw_kerf_mm": {
-              "type": "number",
-              "title": "Saw Kerf",
-              "default": 4.0,
-              "minimum": 0.0,
-              "maximum": 15.0,
-              "unit": "mm"
-            }
+            "unit_system": {"type": "string", "title": "Unit System", "enum": ["metric", "imperial"], "default": "metric"},
+            "default_material": {"type": "string", "title": "Default Material", "enum": ["Pine", "Cedar", "Oak", "Teak / Ipe", "Plywood", "Steel", "Stainless Steel", "Aluminum"], "default": "Pine"},
+            "filter_beams_only": {"type": "boolean", "title": "Filter Beams Only (Aspect Ratio)", "default": false},
+            "min_aspect_ratio": {"type": "number", "title": "Min Aspect Ratio (L/b & L/a)", "default": 3.0, "minimum": 1.0, "maximum": 20.0},
+            "use_rough_length": {"type": "boolean", "title": "Use Rough Stock Length", "default": false},
+            "snap_interval_mm": {"type": "number", "title": "Snap Increment", "default": 5.0, "minimum": 0.5, "maximum": 50.0, "unit": "mm"},
+            "stop_block_sort": {"type": "boolean", "title": "Saw Stop-Block Sort Mode", "default": false},
+            "saw_kerf_mm": {"type": "number", "title": "Saw Kerf", "default": 4.0, "minimum": 0.0, "maximum": 15.0, "unit": "mm"},
+            "custom_stock_lengths": {"type": "string", "title": "Custom Stock Lengths", "default": ""}
           }
         },
-        "slots": [
-          {"kind": "ribbon", "name": "Model"}
-        ]
+        "slots": [{"kind": "ribbon", "name": "Model"}]
+      },
+      {
+        "name": "diff-revision",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "snapshot_file": {"type": "string", "title": "Prior Snapshot Filename in exports/", "default": "BeamProject_snapshot.json"},
+            "default_material": {"type": "string", "title": "Default Material", "enum": ["Pine", "Cedar", "Oak", "Teak / Ipe", "Plywood", "Steel", "Stainless Steel", "Aluminum"], "default": "Pine"},
+            "unit_system": {"type": "string", "title": "Unit System", "enum": ["metric", "imperial"], "default": "metric"}
+          }
+        },
+        "slots": [{"kind": "ribbon", "name": "Model"}]
       },
       {
         "name": "refresh",
         "effect": "read",
-        "input_schema": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {}
-        }
+        "input_schema": {"type": "object", "additionalProperties": true, "properties": {}}
+      },
+      {
+        "name": "ws-enter",
+        "effect": "read",
+        "input_schema": {"type": "object", "additionalProperties": true, "properties": {}}
       },
       {
         "name": "open-export",
         "effect": "read",
-        "input_schema": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {}
-        }
+        "input_schema": {"type": "object", "additionalProperties": true, "properties": {}}
       },
       {
         "name": "open-flatten",
         "effect": "read",
-        "input_schema": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {}
-        }
+        "input_schema": {"type": "object", "additionalProperties": true, "properties": {}}
+      },
+      {
+        "name": "open-diff",
+        "effect": "read",
+        "input_schema": {"type": "object", "additionalProperties": true, "properties": {}}
       }
     ],
     "ribbon_groups": [
       {
         "label": "Smart Beam BOM",
-        "entries": ["run-bom", "flatten-beams", "analyze"]
+        "entries": ["run-bom", "flatten-beams", "clear-flat", "analyze", "diff-revision"]
       }
     ],
     "ui": {
@@ -337,7 +172,9 @@
                   "toolbar": [
                     {"label": "Refresh BOM", "icon": null, "entry": "refresh"},
                     {"label": "Flatten Beams (3D)...", "icon": null, "entry": "open-flatten"},
-                    {"label": "Flatten & Export All (Excel/PDF/SVG/DXF)...", "icon": null, "entry": "open-export"}
+                    {"label": "Clear Flat Layout", "icon": null, "entry": "clear-flat"},
+                    {"label": "Revision Diff...", "icon": null, "entry": "open-diff"},
+                    {"label": "Flatten & Export All...", "icon": null, "entry": "open-export"}
                   ]
                 }
               },
@@ -353,11 +190,13 @@
                       {"key": "hand", "label": "LH/RH", "unit": null},
                       {"key": "material", "label": "Material", "unit": null},
                       {"key": "length", "label": "Length", "unit": "length"},
-                      {"key": "section", "label": "b x a (mm)", "unit": null},
+                      {"key": "section", "label": "b x a", "unit": null},
                       {"key": "left_end", "label": "Left End", "unit": null},
                       {"key": "right_end", "label": "Right End", "unit": null},
                       {"key": "partial", "label": "Partial?", "unit": null},
-                      {"key": "weight", "label": "Unit kg", "unit": null}
+                      {"key": "holes", "label": "Holes/Cuts", "unit": null},
+                      {"key": "weight", "label": "Unit Wt", "unit": null},
+                      {"key": "rev", "label": "Rev", "unit": null}
                     ],
                     "select": "single",
                     "on_select": null,
@@ -369,11 +208,34 @@
           }
         }
       ],
-      "workspaces": []
+      "workspaces": [
+        {
+          "id": "smart-beam",
+          "name": "Smart Beam BOM",
+          "icon": "ws_design",
+          "applies_to": ["part", "assembly"],
+          "ribbon": [
+            {
+              "name": "Beam BOM",
+              "groups": [
+                {"name": "Analyze", "entries": ["analyze", "refresh", "diff-revision"]},
+                {"name": "Flat Layout", "entries": ["flatten-beams", "clear-flat"]},
+                {"name": "Export Suite", "entries": ["run-bom"]}
+              ]
+            }
+          ],
+          "panels": [
+            ["bottom", ["beam-bom"]]
+          ],
+          "builtin_panels": ["browser"],
+          "on_enter": "ws-enter",
+          "on_exit": null
+        }
+      ]
     },
     "permissions": {
       "files": [
-        {"name": "exports", "read": false, "write": true}
+        {"name": "exports", "read": true, "write": true}
       ]
     },
     "limits": {

@@ -1,0 +1,12 @@
+{
+  "entry": "ws-enter",
+  "design": "test_beam.sc",
+  "params": {"workspace": "smart-beam"},
+  "expect": {
+    "reply": {
+      "result": {
+        "workspace": "smart-beam"
+      }
+    }
+  }
+}

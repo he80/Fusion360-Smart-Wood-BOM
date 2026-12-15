@@ -52,6 +52,8 @@ try {
         if (Test-Path $src) { Copy-Item $src $destDir -Force }
     }
     Copy-Item (Join-Path $extracted.FullName "beam_bom") (Join-Path $destDir "beam_bom") -Recurse -Force
+    $resSrc = Join-Path $extracted.FullName "resources"
+    if (Test-Path $resSrc) { Copy-Item $resSrc (Join-Path $destDir "resources") -Recurse -Force }
 
     if ($savedCfg -and (Test-Path $savedCfg)) {
         Copy-Item $savedCfg $existingCfg -Force

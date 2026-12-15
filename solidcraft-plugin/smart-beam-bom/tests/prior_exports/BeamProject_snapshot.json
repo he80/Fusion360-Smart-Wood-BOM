@@ -1,0 +1,19 @@
+{
+  "schema_version": "2.3",
+  "project_name": "BeamProject",
+  "cad_source": "solidcraft",
+  "groups": [
+    {
+      "part_id": "B01",
+      "part_name": "Body1",
+      "qty": 1,
+      "handedness": "LH",
+      "material": "Pine",
+      "cut_length_mm": 1100.0,
+      "width_b_mm": 100.0,
+      "thickness_a_mm": 50.0,
+      "left_end_summary": "90°",
+      "right_end_summary": "90°"
+    }
+  ]
+}

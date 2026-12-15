@@ -409,6 +409,44 @@ class RevisionDiffReport:
 
 
 @dataclass
+class SheetPlacement:
+    """One placed panel inside a 2D sheet."""
+
+    part_id: str
+    part_name: str
+    x_mm: float
+    y_mm: float
+    length_mm: float
+    width_mm: float
+    rotated: bool = False
+
+
+@dataclass
+class SheetPlan:
+    """One full sheet of plywood/MDF with its 2D guillotine placements."""
+
+    sheet_index: int
+    material: str
+    thickness_a_mm: float
+    sheet_length_mm: float
+    sheet_width_mm: float
+    used_area_m2: float
+    waste_pct: float
+    placements: List[SheetPlacement] = field(default_factory=list)
+
+
+@dataclass
+class SheetNestingSummary:
+    """Summary of 2D sheet goods nesting across all panel thicknesses."""
+
+    sheets: List[SheetPlan] = field(default_factory=list)
+    total_sheets: int = 0
+    sheet_length_mm: float = 2440.0
+    sheet_width_mm: float = 1220.0
+    overall_waste_pct: float = 0.0
+
+
+@dataclass
 class ProjectBOMResult:
     """Top-level pipeline output passed to all exporters and layout builders."""
 
@@ -416,10 +454,12 @@ class ProjectBOMResult:
     timestamp_iso: str
     cad_source: str
     currency: str
+    unit_system: str = "metric"
     beams: List[BeamRecord] = field(default_factory=list)
     skipped_non_beams: List[BeamRecord] = field(default_factory=list)
     groups: List[BeamGroup] = field(default_factory=list)
     nesting: NestingSummary = field(default_factory=NestingSummary)
+    sheet_nesting: SheetNestingSummary = field(default_factory=SheetNestingSummary)
     fasteners: List[FastenerScheduleItem] = field(default_factory=list)
     material_summaries: List[MaterialCoatingSummary] = field(default_factory=list)
     revision_diff: RevisionDiffReport = field(default_factory=RevisionDiffReport)
@@ -458,7 +498,7 @@ class ProjectBOMResult:
                 "total_surface_area_m2": round(g.total_surface_area_m2, 4),
             })
         return {
-            "schema_version": "2.0",
+            "schema_version": "2.3",
             "project_name": self.project_name,
             "timestamp_iso": self.timestamp_iso,
             "cad_source": self.cad_source,

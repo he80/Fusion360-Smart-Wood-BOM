@@ -44,6 +44,7 @@ if exist "%SRC_DIR%\README.md" copy /Y "%SRC_DIR%\README.md" "%DEST_DIR%\" >nul
 if exist "%SRC_DIR%\LICENSE" copy /Y "%SRC_DIR%\LICENSE" "%DEST_DIR%\" >nul
 
 xcopy /E /I /Y /Q "%SRC_DIR%\beam_bom" "%DEST_DIR%\beam_bom" >nul
+if exist "%SRC_DIR%\resources" xcopy /E /I /Y /Q "%SRC_DIR%\resources" "%DEST_DIR%\resources" >nul
 
 :: Remove any __pycache__ folders copied over
 for /d /r "%DEST_DIR%" %%d in (__pycache__) do (

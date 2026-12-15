@@ -27,6 +27,7 @@ from .exporters.svg_exporter import (
 from .exporters.xlsx_exporter import export_xlsx_workbook
 from .nesting import run_1d_stock_nesting
 from .schema import BeamRecord, ProjectBOMResult, RawBodyGeometry
+from .sheet_nesting import export_sheet_nesting_svg, run_2d_sheet_nesting
 
 
 def _safe_filename(name: str) -> str:
@@ -58,6 +59,7 @@ def run_pipeline(
 
     groups = group_beams(analyzed, config)
     nesting = run_1d_stock_nesting(groups, config)
+    sheet_nesting = run_2d_sheet_nesting(groups, config)
     fasteners = build_fastener_schedule(groups)
     mat_summaries = build_material_summaries(groups, config)
 
@@ -69,10 +71,12 @@ def run_pipeline(
         timestamp_iso=ts_iso,
         cad_source=cad_source,
         currency=config.currency,
+        unit_system=config.unit_system,
         beams=analyzed,
         skipped_non_beams=skipped,
         groups=groups,
         nesting=nesting,
+        sheet_nesting=sheet_nesting,
         fasteners=fasteners,
         material_summaries=mat_summaries,
         revision_diff=rev_diff,
@@ -117,6 +121,11 @@ def run_pipeline(
             p_qr = os.path.join(out_dir, f"{safe_proj}_QR_Cut_Tags.svg")
             export_qr_tags_svg(result, p_qr)
             exported["qr_tags_svg"] = p_qr
+
+            if result.sheet_nesting and result.sheet_nesting.total_sheets > 0:
+                p_sh = os.path.join(out_dir, f"{safe_proj}_2D_Sheet_Cutting_Map.svg")
+                export_sheet_nesting_svg(result.sheet_nesting, result.project_name, p_sh, result.unit_system)
+                exported["sheet_nesting_svg"] = p_sh
 
         if config.export_pdf:
             p_pkt = os.path.join(out_dir, f"{safe_proj}_Workshop_Shop_Packet.pdf")

@@ -1,0 +1,80 @@
+name: Build, Test & Release Unified Smart Beam BOM Package
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.3.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run Python Core Engine & Exporters Test Suite
+        run: python3 tests/test_suite.py
+
+      - name: Set up Rust (wasm32-unknown-unknown)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-tools
+        run: |
+          WASM_TOOLS_VER="1.264.0"
+          curl -sSL "https://github.com/bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VER}/wasm-tools-${WASM_TOOLS_VER}-x86_64-linux.tar.gz" | tar -xz
+          sudo mv "wasm-tools-${WASM_TOOLS_VER}-x86_64-linux/wasm-tools" /usr/local/bin/wasm-tools
+
+      - name: Build & Wrap SolidCraft WASM Component
+        run: |
+          cargo build --release --target wasm32-unknown-unknown --manifest-path solidcraft-plugin/src-crate/Cargo.toml
+          wasm-tools component new \
+            solidcraft-plugin/src-crate/target/wasm32-unknown-unknown/release/smart_beam_bom.wasm \
+            -o solidcraft-plugin/smart-beam-bom/smart-beam-bom.wasm
+
+      - name: Assemble Unified All-in-One Release ZIP (SolidCraft + Fusion 360 + Installers)
+        id: pkg
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          ZIP_NAME="smart-beam-bom-${VER}.zip"
+          STAGE="release_stage"
+          rm -rf "$STAGE" "$ZIP_NAME"
+          mkdir -p "$STAGE"
+
+          # SolidCraft native WASM plugin files at archive root
+          cp solidcraft-plugin/smart-beam-bom/plugin.json "$STAGE/"
+          cp solidcraft-plugin/smart-beam-bom/smart-beam-bom.wasm "$STAGE/"
+
+          # Fusion 360 Add-In + 1-click installers + core engine + ribbon icons
+          for f in SmartWoodBOM.py SmartWoodBOM.manifest cli.py Install_Windows.bat Uninstall_Windows.bat Install_Mac.command install.ps1 Run_SolidCraft_BOM.bat README.md LICENSE; do
+            [ -f "$f" ] && cp "$f" "$STAGE/"
+          done
+          cp -R beam_bom "$STAGE/beam_bom"
+          [ -d resources ] && cp -R resources "$STAGE/resources"
+          find "$STAGE" -type d -name "__pycache__" -exec rm -rf {} +
+
+          (cd "$STAGE" && zip -r "../$ZIP_NAME" .)
+          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release (Single Unified ZIP Asset)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          files: ${{ steps.pkg.outputs.zip_name }}
+          generate_release_notes: true

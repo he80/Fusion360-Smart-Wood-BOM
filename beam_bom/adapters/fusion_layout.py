@@ -16,6 +16,7 @@ from typing import Any, List, Optional, Tuple
 
 from ..config import BOMConfig
 from ..schema import BeamGroup, BeamOrientation, BeamRecord, EndFeature, ProjectBOMResult
+from ..units import fmt_length, fmt_weight
 
 MM_TO_CM = 0.1
 
@@ -206,12 +207,62 @@ def create_flat_layout_document(
     finally:
         base_feat.finishEdit()
 
+    # Optional color-coding by Material or Cut Length using native Fusion appearances
+    color_mode = (config.color_code_flat_layout or "none").strip().lower()
+    if color_mode in ("material", "length"):
+        try:
+            palette_rgb = [
+                (205, 164, 110),  # Warm pine
+                (168, 116, 68),   # Cedar/Oak
+                (120, 144, 168),  # Structural steel blue-grey
+                (186, 198, 210),  # Aluminum silver
+                (112, 168, 132),  # Sage green
+                (198, 134, 128),  # Terracotta
+                (156, 132, 188),  # Soft violet
+                (212, 182, 92),   # Amber gold
+            ]
+            app_cache: dict = {}
+            base_app = None
+            mat_libs = app.materialLibraries
+            for li in range(mat_libs.count):
+                lib = mat_libs.item(li)
+                if lib.appearances.count > 0:
+                    base_app = lib.appearances.item(0)
+                    break
+
+            if base_app:
+                body_by_name = {new_root.bRepBodies.item(i).name: new_root.bRepBodies.item(i) for i in range(new_root.bRepBodies.count)}
+                for _, grp, title, _ in placed_metadata:
+                    bdy = body_by_name.get(title)
+                    if not bdy:
+                        continue
+                    key = grp.material if color_mode == "material" else f"{round(grp.cut_length_mm, 0):g}"
+                    if key not in app_cache:
+                        idx_c = len(app_cache) % len(palette_rgb)
+                        r, g_c, b_c = palette_rgb[idx_c]
+                        aname = f"SmartBeam_{color_mode}_{len(app_cache) + 1}"
+                        ap = new_design.appearances.itemByName(aname)
+                        if not ap:
+                            ap = new_design.appearances.addByCopy(base_app, aname)
+                            for pi in range(ap.appearanceProperties.count):
+                                prop = ap.appearanceProperties.item(pi)
+                                if prop.objectType == adsk.core.ColorProperty.classType():
+                                    cprop = adsk.core.ColorProperty.cast(prop)
+                                    if cprop and not cprop.isReadOnly:
+                                        cprop.value = adsk.core.Color.create(r, g_c, b_c, 255)
+                                        break
+                        app_cache[key] = ap
+                    bdy.appearance = app_cache[key]
+        except Exception:
+            pass
+
     # Create clean XY Annotation Sketch with Part Info, Left/Right End Callouts ('partial'), and CoG Markers
     try:
         sketch = new_root.sketches.add(new_root.xYConstructionPlane)
         sketch.name = "Beam_Callouts_And_End_Labels"
         sketch.isComputeDeferred = True
 
+        us = config.unit_system
         for rec, grp, title, y_base_mm in placed_metadata:
             L = rec.net_length_mm
             b = rec.width_b_mm
@@ -220,8 +271,8 @@ def create_flat_layout_document(
 
             header_txt = (
                 f"{title}  |  {grp.material}  |  "
-                f"L={grp.cut_length_mm:g} x b={grp.width_b_mm:g} x a={grp.thickness_a_mm:g} mm  |  "
-                f"{grp.unit_weight_kg:.2f} kg"
+                f"L={fmt_length(grp.cut_length_mm, us)} x b={fmt_length(grp.width_b_mm, us)} x a={fmt_length(grp.thickness_a_mm, us)}  |  "
+                f"{fmt_weight(grp.unit_weight_kg, us)}"
             )
             _add_sketch_label(sketch, header_txt, 0.0, y_base_mm + b + 12.0, text_h, align_right=False)
 
@@ -253,7 +304,7 @@ def create_flat_layout_document(
                 )
                 _add_sketch_label(
                     sketch,
-                    f"CoG @{grp.cog_x_mm:.0f}mm ({grp.unit_weight_kg:.1f}kg)",
+                    f"CoG @{fmt_length(grp.cog_x_mm, us)} ({fmt_weight(grp.unit_weight_kg, us)})",
                     grp.cog_x_mm + 12.0,
                     y_base_mm - text_h * 1.4,
                     text_h * 0.85,
